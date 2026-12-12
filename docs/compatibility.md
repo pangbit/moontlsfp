@@ -24,7 +24,11 @@ are outside this project.
 The local packaging smoke test is `python3 tools/check_package.py`. It
 extracts the candidate ZIP into a disposable workspace and verifies
 the two fingerprints from a standalone consumer. It does not download
-a published version or exercise HTTPS.
+a published version or exercise HTTPS. The separate
+`tools/check_https.py` checks a real, certificate-verified loopback HTTP
+response over both TLS 1.2 and 1.3. `tools/check_pcap.py` checks a
+synthetic PCAP using MoonCap, including a gap and a conflicting segment.
+Neither example establishes parity with an independent capture corpus.
 
 Acceptance evidence to collect before release:
 

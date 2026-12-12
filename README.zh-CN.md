@@ -28,8 +28,9 @@ moon package
 本阶段提供类型、完整握手体及按序 TCP 输入。每条连接使用独立的
 `ClientHelloStream`；首个终态保持不变，调用方仍负责将原始字节交给 TLS。
 见[仓外 HTTPS 示例](integration/https/README.md)，它用未修改的
-moontls 验证本机实时连接。MoonCap 示例以及独立抓包对照仍待验证，见
+moontls 验证本机实时连接。[MoonCap 示例](integration/pcap/README.md)
+验证单条合成 TCP 流及缺段、冲突拒绝。独立抓包语料对照仍待验证，见
 [兼容与验证计划](docs/compatibility.md)。不含服务端指纹、QUIC、
-DTLS、抓包或 WAF 接入。
+DTLS、实时抓包或 WAF 接入。
 
 许可证：[Apache-2.0](LICENSE)。

@@ -1,0 +1,13 @@
+import {
+  "pangbit/moontlsfp" @fp,
+  "moonbitlang/core/env",
+  "moonbitlang/async/fs",
+  "usagi-star/mooncap/src/capture",
+  "usagi-star/mooncap/src/core",
+  "usagi-star/mooncap/src/flow",
+  "usagi-star/mooncap/src/link",
+  "usagi-star/mooncap/src/net",
+  "usagi-star/mooncap/src/transport",
+}
+
+pkgtype(kind: "executable")

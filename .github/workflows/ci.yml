@@ -44,3 +44,6 @@ jobs:
       - name: Verify the standalone loopback HTTPS consumer
         if: runner.os == 'Linux'
         run: python3 tools/check_https.py
+      - name: Verify the standalone MoonCap consumer
+        if: runner.os == 'Linux'
+        run: python3 tools/check_pcap.py
