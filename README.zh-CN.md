@@ -60,7 +60,8 @@ ja4=t12i010000_dc2b145ead28_000000000000
 
 直接运行 `python3 tools/demo.py pcap` 会使用临时样本。也可以传入符合条件的
 经典 PCAP 文件。示例支持一条客户端发往 443 端口的 TCP 流，须包含 SYN 和完整的
-首条 ClientHello，无 IP 分片或序号回绕。握手完成前缺段或发生冲突重传时不输出指纹。
+首条 ClientHello，序号不能回绕。示例跳过无关 IP 分片。握手完成前缺段、发生冲突
+重传或分片可能属于目标流时，均不输出指纹。
 详见 [MoonCap 输入限制和直接调用方式](integration/pcap/README.md)。
 
 ## 验证候选 ZIP

@@ -25,7 +25,13 @@ to read the file with the exact packaged example.
 Use a classic PCAP like the Ethernet/IPv4 fixture above. The example reads
 one client-to-server TCP flow to port 443, starting with its SYN. A SYN-ACK
 cannot establish the starting sequence. Sequence numbers must not wrap.
-IP fragmentation and PCAPNG are outside this example.
+Unrelated traffic may be present. The reader skips non-TCP fragments
+and fragments with a different address pair or direction. For the same
+TCP address pair, the initial fragment must identify different ports.
+Later fragments can arrive first and are matched by IP identification.
+The reader rejects target fragments, ambiguous tails and multiple
+unfragmented client flows to port 443. It does not reassemble IP datagrams
+or read PCAPNG directly.
 MoonCap 0.1.0 reassembles at most 262144 bytes. Only consecutive bytes from
 the start of that flow reach `ClientHelloStream`. A gap before the complete
 first ClientHello, conflicting retransmissions or a truncated handshake
@@ -58,7 +64,7 @@ JA4 order. The Python launcher labels those lines for display.
 
 Run `python3 tools/check_pcap.py` from the checkout to test valid input,
 mixed directions, sequence wrap at the SYN, a SYN-ACK without a client SYN,
-gaps, conflicting retransmissions and truncation.
+gaps, conflicting retransmissions, truncation and mixed IP fragments.
 Append `--tshark /path/to/tshark` for the separate
 seven-case TShark 4.6.9 comparison. The legacy 4.2.2 comparison covers five
 cases and checks the [known empty-extension hash difference](../../docs/compatibility.md#pinned-tshark-comparison).

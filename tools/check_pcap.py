@@ -15,17 +15,23 @@ EXPECTED = [
 ]
 
 
-def frame(seq, payload, flags=0x18, *, client_port=40000, reverse=False):
+def ipv4(src, dst, protocol, data, fragment=0):
     ethernet = bytes.fromhex("0200000000020200000000010800")
+    ip = struct.pack(
+        ">BBHHHBBH4s4s", 0x45, 0, 20 + len(data), 0, fragment, 64, protocol, 0, src, dst,
+    )
+    return ethernet + ip + data
+
+
+def tcp_segment(src_port, dst_port, seq, payload, flags=0x18):
+    return struct.pack(">HHIIBBHHH", src_port, dst_port, seq, 0, 0x50, flags, 65535, 0, 0) + payload
+
+
+def frame(seq, payload, flags=0x18, *, client_port=40000, reverse=False):
     client, server = bytes((192, 0, 2, 1)), bytes((192, 0, 2, 2))
     src, dst = (server, client) if reverse else (client, server)
     ports = (443, client_port) if reverse else (client_port, 443)
-    ip = struct.pack(
-        ">BBHHHBBH4s4s", 0x45, 0, 40 + len(payload), 0, 0, 64, 6, 0,
-        src, dst,
-    )
-    tcp = struct.pack(">HHIIBBHHH", *ports, seq, 0, 0x50, flags, 65535, 0, 0)
-    return ethernet + ip + tcp + payload
+    return ipv4(src, dst, 6, tcp_segment(*ports, seq, payload, flags))
 
 
 def tls_record(suites, extensions):
@@ -64,6 +70,19 @@ def write_capture(path, mode, record=None):
         # Both endpoints use port 443 and share a direction-independent flow key.
         packets = [frame(1000, b"", 0x02, client_port=443),
                    frame(1001, record, client_port=443, reverse=True)]
+    elif mode.endswith("-fragment"):
+        src, dst = bytes((192, 0, 2, 1)), bytes((192, 0, 2, 2))
+        if mode == "other-host-fragment":
+            src = bytes((192, 0, 2, 3))
+        if mode == "udp-fragment":
+            protocol, data = 17, struct.pack(">HHHH", 40000, 443, 32, 0) + bytes(24)
+        else:
+            port = 40001 if mode == "other-port-fragment" else 40000
+            protocol, data = 6, tcp_segment(port, 443, 1001, record)
+        # Last fragment before the SYN, first fragment after the ClientHello.
+        packets.insert(0, ipv4(src, dst, protocol, data[24:], 3))
+        if mode != "orphan-fragment":
+            packets.append(ipv4(src, dst, protocol, data[:24], 0x2000))
     with path.open("xb") as out:
         out.write(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         for index, packet in enumerate(packets):
@@ -157,12 +176,15 @@ def main():
         workspace = Path(path)
         extract_candidate(workspace / "sdk", args.archive)
         app = build_example(workspace, "pcap")
-        for mode in ("valid", "mixed-direction", "wrap", "syn-ack", "gap", "conflict", "truncated"):
+        accepted = ("valid", "udp-fragment", "other-host-fragment", "other-port-fragment")
+        rejected = ("mixed-direction", "wrap", "syn-ack", "gap", "conflict", "truncated",
+                    "target-fragment", "orphan-fragment")
+        for mode in accepted + rejected:
             fixture = workspace / f"{mode}.pcap"
             write_capture(fixture, mode)
             result = subprocess.run([app, fixture], text=True, capture_output=True, timeout=10)
             output = result.stdout.strip().splitlines()
-            if mode == "valid":
+            if mode in accepted:
                 if result.returncode != 0 or output != EXPECTED:
                     raise RuntimeError(f"unexpected synthetic PCAP result: {result}")
             elif (result.returncode != 1 or output

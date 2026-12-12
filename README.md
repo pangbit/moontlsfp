@@ -66,9 +66,10 @@ ja4=t12i010000_dc2b145ead28_000000000000
 
 Run `python3 tools/demo.py pcap` for a temporary sample, or pass a compatible
 classic PCAP path. The example expects one client TCP flow to port 443
-with a SYN, no IP fragmentation or sequence wrap, and a complete first
-ClientHello. Gaps before completion and conflicting retransmissions yield
-no fingerprint. See [MoonCap input and direct invocation](integration/pcap/README.md).
+with a SYN, no sequence wrap and a complete first ClientHello. It ignores
+unrelated IP fragments. Gaps before completion, conflicting retransmissions
+and fragments that could belong to the selected flow yield no fingerprint.
+See [MoonCap input and direct invocation](integration/pcap/README.md).
 
 ## Verify a candidate ZIP
 

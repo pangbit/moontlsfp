@@ -7,23 +7,24 @@ fn observe(bytes : BytesView) -> @fp.Fingerprints? {
   guard @flow.TcpReassembler::new(262144) is Ok(reassembler) else {
     return None
   }
-  let mut selected : @flow.FlowIdentity? = None
+  let mut selected : (@net.IpAddress, @net.IpAddress, UInt32)? = None
+  let fragments : Array[@net.IpPacket] = []
   let mut beginning : UInt32? = None
   for record in cap.records {
     guard @link.decode_link(record) is Ok(link) else { continue }
     guard @net.decode_network(link) is Ok(Ip(ip) as packet) else { continue }
-    if ip.fragment_offset != 0 || ip.more_fragments {
-      return None
-    }
-    guard @transport.decode_transport(packet) is Ok(Tcp(tcp) as transport) else {
+    if ip.protocol != 6U {
       continue
     }
+    if ip.fragment_offset != 0 || ip.more_fragments {
+      fragments.push(ip)
+      continue
+    }
+    guard @transport.decode_transport(packet) is Ok(Tcp(tcp)) else { continue }
     if tcp.destination_port != 443 {
       continue
     }
-    guard @flow.identify_flow(ip, transport) is Ok(identity) else {
-      return None
-    }
+    let identity = (ip.source, ip.destination, tcp.source_port)
     match selected {
       Some(first) => if first != identity { return None }
       None => selected = Some(identity)
@@ -49,6 +50,28 @@ fn observe(bytes : BytesView) -> @fp.Fingerprints? {
     }
   }
   guard beginning is Some(start) else { return None }
+  guard selected is Some((src, dst, port)) else { return None }
+  // Only the first fragment carries ports. Resolve out-of-order fragments
+  // within the selected TCP direction and reject any unaccounted-for tails.
+  let other : Map[UInt32, Unit] = Map([])
+  for ip in fragments {
+    if ip.source != src || ip.destination != dst || ip.fragment_offset != 0 {
+      continue
+    }
+    guard ip.payload is [a, b, c, d, ..] else { return None }
+    if ((a.to_uint() << 8) | b.to_uint()) == port &&
+      ((c.to_uint() << 8) | d.to_uint()) == 443U {
+      return None
+    }
+    other[ip.identification] = ()
+  }
+  for ip in fragments {
+    if ip.source == src &&
+      ip.destination == dst &&
+      !other.contains(ip.identification) {
+      return None
+    }
+  }
   // MoonCap coalesces adjacent bytes. Every later range follows a gap.
   guard reassembler.ranges() is [first, ..] && first.sequence == start else {
     return None
