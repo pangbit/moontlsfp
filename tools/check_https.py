@@ -1,14 +1,14 @@
 """Check a standalone HTTPS consumer of the local Mooncakes archive."""
 
+import argparse
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
 import time
-import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
+from check_package import add_archive_option, extract_candidate
 
 
 def run(args, **kwargs):
@@ -30,7 +30,7 @@ def connect(workspace, executable, cert, key, mode, version):
             port = int(port_file.read_text())
             result = run(
                 [
-                    "curl", "--silent", "--show-error", "--fail", "--noproxy", "*",
+                    "curl", "-q", "--silent", "--show-error", "--fail", "--noproxy", "*",
                     "--max-time", "5", "--http1.1", "--cacert", cert,
                     f"--tlsv{version}", "--tls-max", version,
                     f"https://127.0.0.1:{port}/",
@@ -47,17 +47,17 @@ def connect(workspace, executable, cert, key, mode, version):
 
 
 def main():
-    manifest = (ROOT / "moon.mod").read_text()
-    version = re.search(r'^version = "([^"]+)"$', manifest, re.M).group(1)
-    run(["moon", "package"], cwd=ROOT)
-    archive = ROOT / "_build" / "publish" / f"pangbit-moontlsfp-{version}.zip"
+    parser = argparse.ArgumentParser()
+    add_archive_option(parser)
+    parser.add_argument("--curl-tls12-only", action="store_true",
+                        help="omit TLS 1.3 when curl's TLS backend does not support it")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="moontlsfp-https-") as path:
         workspace = Path(path)
         consumer = workspace / "consumer"
-        shutil.copytree(ROOT / "integration" / "https", consumer)
         sdk = workspace / "sdk"
-        with zipfile.ZipFile(archive) as package:
-            package.extractall(sdk)
+        extract_candidate(sdk, args.archive)
+        shutil.copytree(sdk / "integration" / "https", consumer)
         run(["moon", "work", "init", "consumer", "sdk"], cwd=workspace)
         run(["moon", "build", "--target", "native", "--deny-warn"], cwd=consumer)
         executable = next(workspace.glob("**/native/debug/build/**/moontlsfp-https.exe"), None)
@@ -73,7 +73,8 @@ def main():
             ],
             capture_output=True,
         )
-        for version in ("1.2", "1.3"):
+        versions = ("1.2",) if args.curl_tls12_only else ("1.2", "1.3")
+        for version in versions:
             body_off, logs_off = connect(workspace, executable, cert, key, "off", version)
             body_on, logs_on = connect(workspace, executable, cert, key, "on", version)
             assert body_off == body_on == b"fingerprint\n"

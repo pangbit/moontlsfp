@@ -9,9 +9,9 @@ import shutil
 import subprocess
 import tempfile
 import time
-import zipfile
 
-from check_pcap import ROOT, run, write_capture
+from check_package import add_archive_option, extract_candidate
+from check_pcap import run, write_capture
 
 
 GO_SOURCE = r"""
@@ -44,7 +44,7 @@ def build(root, name):
     parent = root / (name + "-work")
     parent.mkdir()
     workspace = parent / "consumer"
-    shutil.copytree(ROOT / "integration" / name, workspace)
+    shutil.copytree(root / "sdk" / "integration" / name, workspace)
     run(["moon", "work", "init", "consumer", "../sdk"], cwd=parent)
     run(["moon", "build", "--target", "native", "--deny-warn"], cwd=workspace)
     app = next(parent.glob(f"**/native/debug/build/**/moontlsfp-{name}.exe"), None)
@@ -131,6 +131,7 @@ def one(workspace, server, pcap, cert, key, name, version, client_command, tshar
 
 def main():
     parser = argparse.ArgumentParser()
+    add_archive_option(parser)
     parser.add_argument("--curl-tls12-only", action="store_true",
                         help="omit curl TLS 1.3 when its TLS backend does not support it")
     parser.add_argument("--chrome", type=Path, help="optional local Chrome executable")
@@ -142,13 +143,9 @@ def main():
         if not re.search(r"\b4\.6\.9\b", v):
             raise SystemExit(f"expected TShark 4.6.9, got {v}")
         print(v)
-    version = re.search(r'^version = "([^"]+)"$', (ROOT / "moon.mod").read_text(), re.M).group(1)
-    run(["moon", "package", "--frozen"], cwd=ROOT)
-    archive = ROOT / "_build" / "publish" / f"pangbit-moontlsfp-{version}.zip"
     with tempfile.TemporaryDirectory(prefix="moontlsfp-clients-") as tmp:
         ws = Path(tmp)
-        with zipfile.ZipFile(archive) as package:
-            package.extractall(ws / "sdk")
+        extract_candidate(ws / "sdk", args.archive)
         server, pcap = (build(ws, name) for name in ("https", "pcap"))
         cert, key = ws / "cert.pem", ws / "key.pem"
         run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
@@ -163,7 +160,7 @@ def main():
         for proto in ("1.2", "1.3"):
             if proto != "1.3" or not args.curl_tls12_only:
                 cases.append(("curl", proto, lambda url, v=proto: [
-                    "curl", "--silent", "--show-error", "--fail", "--noproxy", "*",
+                    "curl", "-q", "--silent", "--show-error", "--fail", "--noproxy", "*",
                     "--max-time", "8", "--http1.1", "--cacert", cert,
                     f"--tlsv{v}", "--tls-max", v, url,
                 ]))

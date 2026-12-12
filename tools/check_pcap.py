@@ -7,13 +7,8 @@ import shutil
 import struct
 import subprocess
 import tempfile
-import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
-EXPECTED = [
-    "ea1e247991e541e39bf918cb7cfa5139",
-    "t12i010000_0f2cb44170f4_000000000000",
-]
+from check_package import EXPECTED, add_archive_option, extract_candidate
 
 
 def run(args, **kwargs):
@@ -131,19 +126,15 @@ def compare_with_tshark(app, tshark, workspace):
 
 def main():
     parser = argparse.ArgumentParser()
+    add_archive_option(parser)
     parser.add_argument("--tshark", help="optional TShark 4.2.2 (legacy) or 4.6.9 executable")
     args = parser.parse_args()
-    manifest = (ROOT / "moon.mod").read_text()
-    version = re.search(r'^version = "([^"]+)"$', manifest, re.M).group(1)
-    run(["moon", "package"], cwd=ROOT)
-    archive = ROOT / "_build" / "publish" / f"pangbit-moontlsfp-{version}.zip"
     with tempfile.TemporaryDirectory(prefix="moontlsfp-pcap-") as path:
         workspace = Path(path)
         consumer = workspace / "consumer"
-        shutil.copytree(ROOT / "integration" / "pcap", consumer)
         sdk = workspace / "sdk"
-        with zipfile.ZipFile(archive) as package:
-            package.extractall(sdk)
+        extract_candidate(sdk, args.archive)
+        shutil.copytree(sdk / "integration" / "pcap", consumer)
         run(["moon", "work", "init", "consumer", "sdk"], cwd=workspace)
         run(["moon", "build", "--target", "native", "--deny-warn"], cwd=consumer)
         app = next(workspace.glob("**/native/debug/build/**/moontlsfp-pcap.exe"), None)
