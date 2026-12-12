@@ -1,0 +1,208 @@
+///|
+/// A malformed value in a fingerprint-relevant TLS extension.
+#derive(Debug)
+pub suberror FingerprintError {
+  InvalidExtension(Int32)
+}
+
+///|
+/// Client-side TLS-over-TCP fingerprints and their canonical inputs.
+#derive(Eq, Debug)
+pub(all) struct Fingerprints {
+  ja3 : String
+  ja3_raw : String
+  ja4 : String
+  ja4_raw : String
+}
+
+///|
+fn grease(value : Int32) -> Bool {
+  let low = value & 0xff
+  value >> 8 == low && (low & 15) == 10
+}
+
+///|
+fn kept(values : Array[Int32]) -> Array[Int32] {
+  values.filter(value => !grease(value))
+}
+
+///|
+fn hex_digit(value : Int32) -> Char {
+  (if value < 10 { 48 + value } else { 87 + value }).unsafe_to_char()
+}
+
+///|
+fn hex4(value : Int32) -> String {
+  let b = StringBuilder()
+  for shift in [12, 8, 4, 0] {
+    b.write_char(hex_digit((value >> shift) & 15))
+  }
+  b.to_string()
+}
+
+///|
+fn hex_bytes(value : Bytes, count : Int32) -> String {
+  let b = StringBuilder()
+  for i = 0; i < count; i = i + 1 {
+    let n = value[i].to_int()
+    b.write_char(hex_digit(n >> 4))
+    b.write_char(hex_digit(n & 15))
+  }
+  b.to_string()
+}
+
+///|
+fn short_sha(value : String) -> String {
+  if value == "" {
+    "000000000000"
+  } else {
+    hex_bytes(@sha2.hash(@utf8.encode(value)[:]), 6)
+  }
+}
+
+///|
+fn u16_at(bytes : Bytes, i : Int32) -> Int32 {
+  (bytes[i].to_int() << 8) | bytes[i + 1].to_int()
+}
+
+///|
+fn lookup(hello : @msg.Hello, code : Int32) -> Bytes? {
+  for ext in hello.extensions {
+    if ext.kind.code() == code {
+      return Some(ext.data)
+    }
+  }
+  None
+}
+
+///|
+fn codes(
+  hello : @msg.Hello,
+  code : Int32,
+  prefix : Int32,
+  width : Int32,
+) -> Array[Int32] raise FingerprintError {
+  guard lookup(hello, code) is Some(bytes) else { return [] }
+  if bytes.length() < prefix {
+    raise InvalidExtension(code)
+  }
+  let n = if prefix == 1 { bytes[0].to_int() } else { u16_at(bytes, 0) }
+  if n != bytes.length() - prefix || n % width != 0 {
+    raise InvalidExtension(code)
+  }
+  let out : Array[Int32] = []
+  for i = prefix; i < bytes.length(); i = i + width {
+    out.push(if width == 1 { bytes[i].to_int() } else { u16_at(bytes, i) })
+  }
+  out
+}
+
+///|
+fn ascii_alnum(n : Int32) -> Bool {
+  (n >= 48 && n <= 57) || (n >= 65 && n <= 90) || (n >= 97 && n <= 122)
+}
+
+///|
+fn alpn_first(hello : @msg.Hello) -> String raise FingerprintError {
+  guard lookup(hello, 16) is Some(bytes) else { return "00" }
+  if bytes.length() < 2 || u16_at(bytes, 0) != bytes.length() - 2 {
+    raise InvalidExtension(16)
+  }
+  if bytes.length() == 2 || bytes[2].to_int() == 0 {
+    return "00"
+  }
+  let end = 3 + bytes[2].to_int()
+  if end > bytes.length() {
+    raise InvalidExtension(16)
+  }
+  let first = bytes[3].to_int()
+  let last = bytes[end - 1].to_int()
+  let out = StringBuilder()
+  if ascii_alnum(first) && ascii_alnum(last) {
+    out.write_char(first.unsafe_to_char())
+    out.write_char(last.unsafe_to_char())
+  } else {
+    out.write_char(hex_digit(first >> 4))
+    out.write_char(hex_digit(last & 15))
+  }
+  out.to_string()
+}
+
+///|
+fn version_name(value : Int32) -> String {
+  match value {
+    0x0304 => "13"
+    0x0303 => "12"
+    0x0302 => "11"
+    0x0301 => "10"
+    0x0300 => "s3"
+    0x0002 => "s2"
+    _ => "00"
+  }
+}
+
+///|
+fn count2(count : Int32) -> String {
+  if count >= 99 {
+    "99"
+  } else if count < 10 {
+    "0\{count}"
+  } else {
+    count.to_string()
+  }
+}
+
+///|
+/// Compute the TCP-client profile from a parsed moontls ClientHello.
+/// Values describe a visible handshake, not client identity.
+pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
+  let suite_ids = kept(hello.suites.copy())
+  let extension_ids = kept(hello.extensions.map(ext => ext.kind.code()))
+  let groups = kept(codes(hello, 10, 2, 2))
+  let points = codes(hello, 11, 1, 1)
+  let ja3_raw = [
+    hello.version.to_string(),
+    suite_ids.map(v => v.to_string()).join("-"),
+    extension_ids.map(v => v.to_string()).join("-"),
+    groups.map(v => v.to_string()).join("-"),
+    points.map(v => v.to_string()).join("-"),
+  ].join(",")
+  let versions = kept(codes(hello, 43, 1, 2))
+  let mut version = if lookup(hello, 43) is None { hello.version } else { 0 }
+  for item in versions {
+    if item > version {
+      version = item
+    }
+  }
+  let sni = if lookup(hello, 0) is Some(_) { "d" } else { "i" }
+  let prefix = "t\{version_name(version)}\{sni}\{count2(suite_ids.length())}\{count2(extension_ids.length())}\{alpn_first(hello)}"
+  suite_ids.sort()
+  let ext_ids = extension_ids.filter(code => code != 0 && code != 16)
+  ext_ids.sort()
+  let suite_raw = suite_ids.map(hex4).join(",")
+  let ext_raw = ext_ids.map(hex4).join(",")
+  let sig_raw = kept(codes(hello, 13, 2, 2)).map(hex4).join(",")
+  let hash_input = if sig_raw == "" { ext_raw } else { ext_raw + "_" + sig_raw }
+  {
+    ja3: hex_bytes(@md5.hash(@utf8.encode(ja3_raw)[:]), 16),
+    ja3_raw,
+    ja4: prefix +
+    "_" +
+    short_sha(suite_raw) +
+    "_" +
+    (if ext_raw == "" { "000000000000" } else { short_sha(hash_input) }),
+    ja4_raw: prefix + "_" + suite_raw + "_" + hash_input,
+  }
+}
+
+///|
+/// Decode a complete TLS ClientHello handshake body, without record or
+/// handshake headers. Return None when the body is structurally invalid.
+pub fn scan_client_hello_body(
+  body : BytesView,
+) -> Fingerprints? raise FingerprintError {
+  match @msg.read_hello(body) {
+    Some(hello) => Some(fingerprint(hello))
+    None => None
+  }
+}

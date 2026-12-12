@@ -1,0 +1,42 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    env:
+      MOONBIT_TOOLCHAIN: 1.0.0-rc2+ca74ebe6d
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install pinned MoonBit SDK
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o "$RUNNER_TEMP/moonbit-install.sh"
+          bash "$RUNNER_TEMP/moonbit-install.sh" "$MOONBIT_TOOLCHAIN"
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Verify toolchain
+        run: |
+          moon version --all
+          test "$(moonc -v | cut -d' ' -f1)" = "v$MOONBIT_TOOLCHAIN"
+      - run: moon update
+      - run: moon fmt --check
+      - run: moon check --target native --deny-warn
+      - run: moon build --target native --release --deny-warn
+      - run: moon test --target native --deny-warn
+      - run: moon test --target native --release --deny-warn
+      - run: moon run examples/basic --target native
+      - run: moon info
+      - name: Check committed interfaces
+        run: test -z "$(git status --porcelain=v1 --untracked-files=all -- ':(glob)**/pkg.generated.mbti')"
+      - run: moon package

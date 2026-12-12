@@ -1,0 +1,31 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "pangbit/moontlsfp"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitstack/moontls/msg",
+}
+
+// Values
+pub fn fingerprint(@msg.Hello) -> Fingerprints raise FingerprintError
+
+pub fn scan_client_hello_body(BytesView) -> Fingerprints? raise FingerprintError
+
+// Errors
+#derive(@debug.Debug)
+pub suberror FingerprintError {
+  InvalidExtension(Int32)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Fingerprints {
+  ja3 : String
+  ja3_raw : String
+  ja4 : String
+  ja4_raw : String
+}
+
+// Type aliases
+
+// Traits

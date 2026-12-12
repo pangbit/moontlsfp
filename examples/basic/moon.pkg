@@ -1,0 +1,6 @@
+import {
+  "pangbit/moontlsfp" @fp,
+  "moonbitstack/moontls/msg",
+}
+
+pkgtype(kind: "executable")
