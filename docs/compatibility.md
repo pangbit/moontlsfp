@@ -21,6 +21,11 @@ checking their provenance and license. FoxIO licenses the client JA4
 method separately from the other JA4+ methods; those other methods
 are outside this project.
 
+The local packaging smoke test is `python3 tools/check_package.py`. It
+extracts the candidate ZIP into a disposable workspace and verifies
+the two fingerprints from a standalone consumer. It does not download
+a published version or exercise HTTPS.
+
 Acceptance evidence to collect before release:
 
 1. Pin the reference versions and compare both raw and hashed outputs for

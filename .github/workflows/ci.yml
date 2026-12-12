@@ -39,4 +39,5 @@ jobs:
       - run: moon info
       - name: Check committed interfaces
         run: test -z "$(git status --porcelain=v1 --untracked-files=all -- ':(glob)**/pkg.generated.mbti')"
-      - run: moon package
+      - name: Verify packaged library in a standalone consumer
+        run: python3 tools/check_package.py
