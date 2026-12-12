@@ -30,8 +30,9 @@ it does not accept TLS record or handshake headers.
 ## Scope
 
 The library provides typed, complete-body and incremental TCP input.
-The live HTTPS, MoonCap capture and independent
-capture-corpus checks are tracked in
+An [independent loopback HTTPS consumer](integration/https/README.md)
+exercises the locally packaged library alongside unmodified moontls.
+The MoonCap capture and independent capture-corpus checks are tracked in
 [compatibility and verification](docs/compatibility.md); they are not
 claimed as complete. No server fingerprints, QUIC, DTLS, network capture,
 client identity detection, or WAF integration.
