@@ -6,3 +6,8 @@ target/
 *.key
 *.pem
 .env*
+__pycache__/
+*.pyc
+*.tls
+*.pcap
+*.pcapng

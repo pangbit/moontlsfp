@@ -14,6 +14,15 @@ EXPECTED = [
 ]
 
 
+def assert_archive_has_no_local_artifacts(names):
+    for name in names:
+        path = PurePosixPath(name)
+        if any(part in {"__pycache__", ".git", ".mooncakes", "_build"} for part in path.parts):
+            raise SystemExit(f"local artifact in package: {name}")
+        if path.suffix in {".pyc", ".pcap", ".pcapng", ".tls", ".key", ".pem"} or path.name.startswith(".env"):
+            raise SystemExit(f"local artifact in package: {name}")
+
+
 def main():
     manifest = (ROOT / "moon.mod").read_text(encoding="utf-8")
     version = re.search(r'^version = "([^"]+)"$', manifest, re.M).group(1)
@@ -32,6 +41,7 @@ def main():
                 for name in names
             ):
                 raise SystemExit("invalid archive paths")
+            assert_archive_has_no_local_artifacts(names)
             for name in [
                 "LICENSE", "README.md", "moon.mod", "moon.pkg",
                 "pkg.generated.mbti", "examples/basic/main.mbt",
