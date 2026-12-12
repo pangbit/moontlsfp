@@ -29,8 +29,8 @@ it does not accept TLS record or handshake headers.
 
 ## Scope
 
-This initial implementation provides the typed and complete-body
-entry points. The streamed, live HTTPS, MoonCap capture and independent
+The library provides typed, complete-body and incremental TCP input.
+The live HTTPS, MoonCap capture and independent
 capture-corpus checks are tracked in
 [compatibility and verification](docs/compatibility.md); they are not
 claimed as complete. No server fingerprints, QUIC, DTLS, network capture,

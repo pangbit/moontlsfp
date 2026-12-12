@@ -18,12 +18,35 @@ pub suberror FingerprintError {
 }
 
 // Types and methods
+pub struct ClientHelloStream {
+  // private fields
+}
+pub fn ClientHelloStream::finish(Self) -> Observation
+pub fn ClientHelloStream::new() -> Self
+pub fn ClientHelloStream::push(Self, BytesView) -> Observation
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Fingerprints {
   ja3 : String
   ja3_raw : String
   ja4 : String
   ja4_raw : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Observation {
+  NeedMore
+  Found(Fingerprints)
+  Rejected(StreamFailure)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StreamFailure {
+  NotClientHello
+  MalformedRecord
+  MalformedHello
+  LimitExceeded
+  Truncated
 }
 
 // Type aliases

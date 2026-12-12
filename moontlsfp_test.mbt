@@ -97,3 +97,88 @@ test "malformed relevant extension fails without a fingerprint" {
   }
   assert_true(rejected)
 }
+
+///|
+fn record(body : BytesView) -> Bytes {
+  let out : Array[Byte] = [
+    b'\x16',
+    b'\x03',
+    b'\x01',
+    (body.length() >> 8).to_byte(),
+    (body.length() & 255).to_byte(),
+  ]
+  for byte in body {
+    out.push(byte)
+  }
+  Bytes::from_array(out[:])
+}
+
+///|
+test "all split positions of the same TLS record are equivalent" {
+  let h = hello([0x1301], [])
+  let wire = record(@msg.hello(h)[:])
+  let expected = @moontlsfp.Found(@moontlsfp.fingerprint(h))
+  for i = 0; i < wire.length(); i = i + 1 {
+    let stream = @moontlsfp.ClientHelloStream::new()
+    assert_eq(stream.push(wire[:i]), @moontlsfp.NeedMore)
+    assert_eq(stream.push(wire[i:]), expected)
+    assert_eq(stream.finish(), expected)
+  }
+}
+
+///|
+test "handshake header and body can cross different TLS records" {
+  let h = hello([0x1301, 0x1302], [extension(16, b"\x00\x03\x02h2")])
+  let frame = @msg.hello(h)
+  let stream = @moontlsfp.ClientHelloStream::new()
+  assert_eq(stream.push(record(frame[:2])[:]), @moontlsfp.NeedMore)
+  assert_eq(stream.push(record(frame[2:9])[:]), @moontlsfp.NeedMore)
+  assert_eq(
+    stream.push(record(frame[9:])[:]),
+    @moontlsfp.Found(@moontlsfp.fingerprint(h)),
+  )
+}
+
+///|
+test "truncated terminal TLS record does not emit a fingerprint" {
+  let h = hello([0x1301], [])
+  let frame = @msg.hello(h) + b"\x01"
+  let wire = record(frame[:])
+  let stream = @moontlsfp.ClientHelloStream::new()
+  assert_eq(stream.push(wire[:wire.length() - 1]), @moontlsfp.NeedMore)
+  assert_eq(stream.finish(), @moontlsfp.Rejected(@moontlsfp.Truncated))
+  assert_eq(stream.push(b"\x01"[:]), @moontlsfp.Rejected(@moontlsfp.Truncated))
+}
+
+///|
+test "only the first ClientHello is reported" {
+  let first = hello([0x1301], [])
+  let second = hello([0x1302], [])
+  let stream = @moontlsfp.ClientHelloStream::new()
+  let expected = @moontlsfp.Found(@moontlsfp.fingerprint(first))
+  assert_eq(stream.push(record(@msg.hello(first)[:])[:]), expected)
+  assert_eq(stream.push(record(@msg.hello(second)[:])[:]), expected)
+}
+
+///|
+test "refuse oversized handshake before allocating its declared body" {
+  let stream = @moontlsfp.ClientHelloStream::new()
+  assert_eq(
+    stream.push(record(b"\x01\x04\x00\x01"[:])[:]),
+    @moontlsfp.Rejected(@moontlsfp.LimitExceeded),
+  )
+}
+
+///|
+test "refuse unexpected or oversized record headers" {
+  let s1 = @moontlsfp.ClientHelloStream::new()
+  assert_eq(
+    s1.push(b"\x17\x03\x03\x00\x01"[:]),
+    @moontlsfp.Rejected(@moontlsfp.NotClientHello),
+  )
+  let s2 = @moontlsfp.ClientHelloStream::new()
+  assert_eq(
+    s2.push(b"\x16\x03\x03\x40\x01"[:]),
+    @moontlsfp.Rejected(@moontlsfp.MalformedRecord),
+  )
+}
