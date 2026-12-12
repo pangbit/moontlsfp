@@ -182,3 +182,24 @@ test "refuse unexpected or oversized record headers" {
     @moontlsfp.Rejected(@moontlsfp.MalformedRecord),
   )
 }
+
+///|
+test "JA4 omits GREASE signatures without sorting the remaining IDs" {
+  let without = @moontlsfp.fingerprint(
+    hello([0x1301], [extension(13, b"\x00\x06\x04\x03\x08\x04\x04\x01")]),
+  )
+  let with_grease = @moontlsfp.fingerprint(
+    hello([0x1301], [extension(13, b"\x00\x08\x04\x03\x0a\x0a\x08\x04\x04\x01")]),
+  )
+  assert_eq(with_grease, without)
+  assert_true(with_grease.ja4_raw.has_suffix("_0403,0804,0401"))
+}
+
+///|
+test "JA4 uses hexadecimal endpoint digits when ALPN starts with a space" {
+  let f = @moontlsfp.fingerprint(
+    hello([0x1301], [extension(16, b"\x00\x03\x02 a")]),
+  )
+  assert_true(f.ja4_raw.has_prefix("t12i010121_"))
+  assert_true(f.ja4.has_prefix("t12i010121_"))
+}

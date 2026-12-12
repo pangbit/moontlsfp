@@ -64,8 +64,10 @@ def write_capture(path, mode, record=None):
 
 def compare_with_tshark(app, tshark, workspace):
     version = run([tshark, "--version"], capture_output=True, text=True).stdout.splitlines()[0]
-    if not re.search(r"\b4\.2\.2\b", version):
-        raise SystemExit(f"this recorded comparison expects TShark 4.2.2, got {version}")
+    legacy = bool(re.search(r"\b4\.2\.2\b", version))
+    if not legacy and not re.search(r"\b4\.6\.9\b", version):
+        raise SystemExit(f"expected TShark 4.2.2 or 4.6.9, got {version}")
+    print(version)
     host = b"example.invalid"
     sni = struct.pack(">HBH", len(host) + 3, 0, len(host)) + host
     extension_set = [
@@ -83,6 +85,18 @@ def compare_with_tshark(app, tshark, workspace):
         ("grease", tls_record([0x2A2A, 0x1301, 0x1302], [(0x0A0A, b"")] + extension_set)),
         ("no-sni", tls_record([0x1301, 0x1302], extension_set[1:])),
     ]
+    if not legacy:
+        cases += [
+            ("grease-signature", tls_record([0x1301, 0x1302], [
+                (code, bytes.fromhex("000804030a0a08040401") if code == 13 else value)
+                for code, value in extension_set
+            ])),
+            ("alpn-space", tls_record([0x1301, 0x1302], [
+                (code, bytes.fromhex("000302") + b" a" if code == 16 else value)
+                for code, value in extension_set
+            ])),
+        ]
+    fingerprints = {}
     for name, record in cases:
         path = workspace / f"ref-{name}.pcap"
         write_capture(path, "valid", record)
@@ -98,7 +112,8 @@ def compare_with_tshark(app, tshark, workspace):
         ).stdout.splitlines()
         assert len(oracle) == 1, (name, oracle)
         observed = oracle[0].split("\t")
-        if name == "bare-tls12":
+        fingerprints[name] = actual
+        if legacy and name == "bare-tls12":
             # Wireshark issue 20066, fixed in 4.2.9. Compare the other fields
             # exactly, and assert the dependency's legacy discrepancy explicitly.
             assert actual[:3] == observed[:3], (name, actual, observed)
@@ -108,10 +123,15 @@ def compare_with_tshark(app, tshark, workspace):
         else:
             assert actual == observed, (name, actual, observed)
             print(f"{name}: JA3 and JA4 raw values and hashes all match.")
+    if not legacy:
+        assert fingerprints["grease-signature"] == fingerprints["tls13"]
+        assert fingerprints["tls13"][2].endswith("_0403,0804,0401")
+        assert fingerprints["alpn-space"][2].split("_", 1)[0].endswith("21")
+
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--tshark", help="optional executable for the pinned 4.2.2 comparison")
+    parser.add_argument("--tshark", help="optional TShark 4.2.2 (legacy) or 4.6.9 executable")
     args = parser.parse_args()
     manifest = (ROOT / "moon.mod").read_text()
     version = re.search(r'^version = "([^"]+)"$', manifest, re.M).group(1)

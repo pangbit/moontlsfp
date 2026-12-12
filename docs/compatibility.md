@@ -45,12 +45,17 @@ Acceptance evidence to collect before release:
 ## Pinned TShark comparison
 
 `python3 tools/check_pcap.py --tshark /path/to/tshark` opts into an
-offline comparison with TShark 4.2.2. It runs on five generated captures
-and compares both fingerprint strings and both hashes. The bare TLS 1.2
-case differs only in the JA4 extension hash: 4.2.2 hashes the empty input,
+offline comparison of both raw fingerprints and both hashes. TShark 4.6.9
+is the primary reference: all four fields matched on each of seven synthetic
+captures on macOS, including an ALPN identifier starting with a space and a
+GREASE signature ID. The comparison also checks that the remaining signature
+IDs are in wire order.
+
+TShark 4.2.2 is retained for the original five captures. In the bare TLS 1.2
+case, 4.2.2 differs only in the JA4 extension hash: it hashes the empty input,
 whereas the FoxIO definition uses twelve zeros. Wireshark documents this
 as [issue 20066](https://gitlab.com/wireshark/wireshark/-/issues/20066),
 fixed in [4.2.9](https://www.wireshark.org/docs/relnotes/wireshark-4.2.9).
 The script checks the exact two outputs for that case, not a general
 exception for mismatches. The remaining four cases compare exactly.
-A fixed-version comparison and broader corpus still need to be run.
+These captures do not represent a broad set of real client implementations.
