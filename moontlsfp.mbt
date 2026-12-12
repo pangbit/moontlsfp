@@ -1,8 +1,10 @@
 ///|
-/// A malformed value in a fingerprint-relevant TLS extension.
+/// Invalid TLS identifiers or malformed fingerprint-relevant extension data.
 #derive(Debug)
 pub suberror FingerprintError {
   InvalidExtension(Int32)
+  InvalidCipherSuite(Int32)
+  InvalidVersion(Int32)
 }
 
 ///|
@@ -71,23 +73,13 @@ fn u16_at(bytes : Bytes, i : Int32) -> Int32 {
 }
 
 ///|
-fn lookup(hello : @msg.Hello, code : Int32) -> Bytes? {
-  for ext in hello.extensions {
-    if ext.kind.code() == code {
-      return Some(ext.data)
-    }
-  }
-  None
-}
-
-///|
 fn codes(
-  hello : @msg.Hello,
+  extensions : Map[Int32, Bytes],
   code : Int32,
   prefix : Int32,
   width : Int32,
 ) -> Array[Int32] raise FingerprintError {
-  guard lookup(hello, code) is Some(bytes) else { return [] }
+  guard extensions.get(code) is Some(bytes) else { return [] }
   if bytes.length() < prefix {
     raise InvalidExtension(code)
   }
@@ -108,8 +100,8 @@ fn ascii_alnum(n : Int32) -> Bool {
 }
 
 ///|
-fn alpn_first(hello : @msg.Hello) -> String raise FingerprintError {
-  guard lookup(hello, 16) is Some(bytes) else { return "00" }
+fn alpn_first(data : Bytes?) -> String raise FingerprintError {
+  guard data is Some(bytes) else { return "00" }
   if bytes.length() < 2 || u16_at(bytes, 0) != bytes.length() - 2 {
     raise InvalidExtension(16)
   }
@@ -165,12 +157,30 @@ fn count2(count : Int32) -> String {
 
 ///|
 /// Compute the TCP-client profile from a parsed moontls ClientHello.
+/// Manually supplied identifiers must fit in 16 bits and extension types must be unique.
 /// Values describe a visible handshake, not client identity.
 pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
-  let suite_ids = kept(hello.suites)
-  let extension_ids = kept(hello.extensions.map(ext => ext.kind.code()))
-  let groups = kept(codes(hello, 10, 2, 2))
-  let points = codes(hello, 11, 1, 1)
+  guard hello.version is (0..<=0xffff) else {
+    raise InvalidVersion(hello.version)
+  }
+  let suite_ids = hello.suites.filter(code => {
+    guard code is (0..<=0xffff) else { raise InvalidCipherSuite(code) }
+    !grease(code)
+  })
+  let extensions : Map[Int32, Bytes] = Map([])
+  let extension_ids : Array[Int32] = []
+  for ext in hello.extensions {
+    let code = ext.kind.code()
+    guard code is (0..<=0xffff) && !extensions.contains(code) else {
+      raise InvalidExtension(code)
+    }
+    extensions[code] = ext.data
+    if !grease(code) {
+      extension_ids.push(code)
+    }
+  }
+  let groups = kept(codes(extensions, 10, 2, 2))
+  let points = codes(extensions, 11, 1, 1)
   let ja3_raw = [
     hello.version.to_string(),
     suite_ids.map(v => v.to_string()).join("-"),
@@ -178,21 +188,22 @@ pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
     groups.map(v => v.to_string()).join("-"),
     points.map(v => v.to_string()).join("-"),
   ].join(",")
-  let versions = codes(hello, 43, 1, 2)
+  let versions = codes(extensions, 43, 1, 2)
   let mut version = if versions.is_empty() { hello.version } else { 0 }
   for item in versions {
     if !grease(item) && item > version {
       version = item
     }
   }
-  let sni = if lookup(hello, 0) is Some(_) { "d" } else { "i" }
-  let prefix = "t\{version_name(version)}\{sni}\{count2(suite_ids.length())}\{count2(extension_ids.length())}\{alpn_first(hello)}"
+  let sni = if extensions.contains(0) { "d" } else { "i" }
+  let alpn = alpn_first(extensions.get(16))
+  let prefix = "t\{version_name(version)}\{sni}\{count2(suite_ids.length())}\{count2(extension_ids.length())}\{alpn}"
   suite_ids.sort()
   extension_ids.retain(code => code != 0 && code != 16)
   extension_ids.sort()
   let suite_raw = hex_codes(suite_ids)
   let ext_raw = hex_codes(extension_ids)
-  let sig_raw = hex_codes(kept(codes(hello, 13, 2, 2)))
+  let sig_raw = hex_codes(kept(codes(extensions, 13, 2, 2)))
   let hash_input = if sig_raw == "" { ext_raw } else { ext_raw + "_" + sig_raw }
   {
     ja3: hex_bytes(@md5.hash(@utf8.encode(ja3_raw)[:]), 16),

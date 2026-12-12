@@ -23,9 +23,18 @@ are outside this project.
 
 ## Input validation
 
-The body decoder delegates ClientHello structure and duplicate extension
-checks to moontls. The typed entry point expects a parsed Hello. Both
-paths reject a present but empty list of groups, point formats, signature
+For manually constructed Hello values, `fingerprint` checks the version,
+cipher suite IDs and extension types against the 16-bit wire range.
+Out-of-range values raise `InvalidVersion`, `InvalidCipherSuite` or
+`InvalidExtension` with the offending value. Callers matching every
+`FingerprintError` variant should handle the two new cases.
+
+Duplicate extension types, including GREASE types, raise `InvalidExtension`.
+The body decoder delegates structural checks to moontls and returns `None`
+for duplicates. See [RFC 9846 §4.2.2](https://datatracker.ietf.org/doc/html/rfc9846#section-4.2.2)
+and [§4.3](https://datatracker.ietf.org/doc/html/rfc9846#section-4.3).
+
+Both paths reject a present but empty list of groups, point formats, signature
 algorithms or versions, as well as lengths that do not match the data.
 See [RFC 9846 §4.3](https://datatracker.ietf.org/doc/html/rfc9846#section-4.3)
 and [RFC 8422 §5.1.2](https://www.rfc-editor.org/rfc/rfc8422.html#section-5.1.2).

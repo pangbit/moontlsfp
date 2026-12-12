@@ -91,6 +91,7 @@ fn check_invalid_extension(code : Int32, data : Bytes) -> Unit raise {
   let h = hello([0x1301], [extension(code, data)])
   try @moontlsfp.fingerprint(h) catch {
     InvalidExtension(id) => assert_eq(id, code)
+    _ => fail("expected InvalidExtension")
   } noraise {
     _ => fail("accepted malformed extension \{code}")
   }
@@ -98,6 +99,55 @@ fn check_invalid_extension(code : Int32, data : Bytes) -> Unit raise {
   let rejected = @moontlsfp.Rejected(@moontlsfp.MalformedHello)
   assert_eq(stream.push(record(@msg.hello(h)[:])[:]), rejected)
   assert_eq(stream.finish(), rejected)
+}
+
+///|
+test "duplicate extension types produce no fingerprint on any input path" {
+  for code in [43, 0x1234, 0xaaaa] {
+    let h = hello([0x1301], [
+      extension(code, b"\x02\x03\x04"),
+      extension(11, b"\x01\x00"),
+      extension(code, b"\x02\x03\x03"),
+    ])
+    try @moontlsfp.fingerprint(h) catch {
+      InvalidExtension(id) => assert_eq(id, code)
+      _ => fail("expected InvalidExtension")
+    } noraise {
+      _ => fail("accepted duplicate extension \{code}")
+    }
+    let message = @msg.hello(h)
+    assert_eq(@moontlsfp.scan_client_hello_body(message[4:]), None)
+    assert_eq(
+      @moontlsfp.ClientHelloStream::new().push(record(message[:])[:]),
+      @moontlsfp.Rejected(@moontlsfp.MalformedHello),
+    )
+  }
+}
+
+///|
+test "typed TLS identifiers must fit the two bytes used on the wire" {
+  let base = hello([0, 0xffff], [extension(0xffff, b"")])
+  assert_eq(@moontlsfp.fingerprint(base).ja4_raw, "t12i020100_0000,ffff_ffff")
+  for code in [-1, 0x10000, 0x11301] {
+    try @moontlsfp.fingerprint(hello([0x1301, code], [])) catch {
+      InvalidCipherSuite(id) => assert_eq(id, code)
+      _ => fail("expected InvalidCipherSuite")
+    } noraise {
+      _ => fail("accepted invalid suite \{code}")
+    }
+    try @moontlsfp.fingerprint({ ..base, version: code, }) catch {
+      InvalidVersion(id) => assert_eq(id, code)
+      _ => fail("expected InvalidVersion")
+    } noraise {
+      _ => fail("accepted invalid version \{code}")
+    }
+    try @moontlsfp.fingerprint(hello([0x1301], [extension(code, b"")])) catch {
+      InvalidExtension(id) => assert_eq(id, code)
+      _ => fail("expected InvalidExtension")
+    } noraise {
+      _ => fail("accepted invalid extension \{code}")
+    }
+  }
 }
 
 ///|
