@@ -33,7 +33,7 @@ async fn demo(
     rand=entropy,
   )
   let observer = @fp.ClientHelloStream::new()
-  let mut fingerprint : @fp.Fingerprints? = None
+  let mut observation = @fp.NeedMore
   let request : Array[Byte] = []
   let received_hello : Array[Byte] = []
 
@@ -42,7 +42,7 @@ async fn demo(
       is Some(data) else {
       abort("client closed before a complete request")
     }
-    if watch && fingerprint is None {
+    if watch && observation is NeedMore {
       if hello_path is Some(_) {
         guard received_hello.length() + data.length() <= 131072 else {
           abort("test ClientHello capture exceeded its byte limit")
@@ -51,14 +51,7 @@ async fn demo(
           received_hello.push(byte)
         }
       }
-      match observer.push(data[:]) {
-        Found(value) => fingerprint = Some(value)
-        Rejected(_) =>
-          if hello_path is Some(_) {
-            abort("test ClientHello rejected")
-          }
-        NeedMore => ()
-      }
+      observation = observer.push(data[:])
     }
     // The TLS stack gets exactly the original bytes regardless of observer state.
     conn.receive(data[:])
@@ -72,7 +65,7 @@ async fn demo(
       )
       conn.close()
       flush_tls(sock, conn)
-      if fingerprint is Some(f) {
+      if observation is Found(f) {
         println("ja3=\{f.ja3}")
         println("ja4=\{f.ja4}")
         if hello_path is Some(path) {

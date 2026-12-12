@@ -3,16 +3,16 @@
 import argparse
 from pathlib import Path
 import re
-import shutil
 import struct
 import subprocess
 import tempfile
 
-from check_package import EXPECTED, add_archive_option, extract_candidate
+from check_package import add_archive_option, build_example, extract_candidate, run
 
-
-def run(args, **kwargs):
-    return subprocess.run(args, check=True, timeout=600, **kwargs)
+EXPECTED = [
+    "6ee7f9475e7f8107f2bf5164f4e9e9c0",
+    "t12i010000_dc2b145ead28_000000000000",
+]
 
 
 def frame(seq, payload, flags=0x18):
@@ -41,7 +41,8 @@ def tls_record(suites, extensions):
 
 def write_capture(path, mode, record=None):
     if record is None:
-        record = tls_record([0x1301], [])
+        # Fixed TLS 1.2 input with a matching suite, no optional extensions.
+        record = tls_record([0x009C], [])
     split = 17
     first = record[:split]
     after = record[split:]
@@ -50,7 +51,7 @@ def write_capture(path, mode, record=None):
         packets += [frame(1001, first), frame(1001, first)]
     if mode == "conflict":
         packets += [frame(1001, bytes((first[0] ^ 1,)) + first[1:])]
-    with path.open("wb") as out:
+    with path.open("xb") as out:
         out.write(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         for index, packet in enumerate(packets):
             out.write(struct.pack("<IIII", 1, index, len(packet), len(packet)))
@@ -113,7 +114,7 @@ def compare_with_tshark(app, tshark, workspace):
             # exactly, and assert the dependency's legacy discrepancy explicitly.
             assert actual[:3] == observed[:3], (name, actual, observed)
             assert observed[3] == "t12i010000_0f2cb44170f4_e3b0c44298fc", observed
-            assert actual[3] == EXPECTED[1], actual
+            assert actual[3] == "t12i010000_0f2cb44170f4_000000000000", actual
             print("bare-tls12: three exact fields; known TShark 4.2.2 empty-extension hash difference.")
         else:
             assert actual == observed, (name, actual, observed)
@@ -131,24 +132,18 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="moontlsfp-pcap-") as path:
         workspace = Path(path)
-        consumer = workspace / "consumer"
-        sdk = workspace / "sdk"
-        extract_candidate(sdk, args.archive)
-        shutil.copytree(sdk / "integration" / "pcap", consumer)
-        run(["moon", "work", "init", "consumer", "sdk"], cwd=workspace)
-        run(["moon", "build", "--target", "native", "--deny-warn"], cwd=consumer)
-        app = next(workspace.glob("**/native/debug/build/**/moontlsfp-pcap.exe"), None)
-        if app is None:
-            raise RuntimeError("native PCAP consumer executable missing")
+        extract_candidate(workspace / "sdk", args.archive)
+        app = build_example(workspace, "pcap")
         for mode in ("valid", "gap", "conflict"):
             fixture = workspace / f"{mode}.pcap"
             write_capture(fixture, mode)
             result = subprocess.run([app, fixture], text=True, capture_output=True, timeout=10)
             output = result.stdout.strip().splitlines()
             if mode == "valid":
-                assert result.returncode == 0 and output == EXPECTED, result
-            else:
-                assert result.returncode != 0 and not output, result
+                if result.returncode != 0 or output != EXPECTED:
+                    raise RuntimeError(f"unexpected synthetic PCAP result: {result}")
+            elif result.returncode == 0 or output:
+                raise RuntimeError(f"{mode}: expected rejection without any fingerprint")
             print(f"MoonCap consumer: {mode} passed.")
         if args.tshark:
             compare_with_tshark(app, args.tshark, workspace)

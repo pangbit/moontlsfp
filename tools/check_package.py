@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -14,17 +15,17 @@ RELEASE_FILES = {
     "moontlsfp.mbt", "stream.mbt", "moontlsfp_test.mbt",
     "LICENSE", "README.md", "README.zh-CN.md", "CONTRIBUTING.md",
     "docs/compatibility.md",
-    "examples/basic/main.mbt", "examples/basic/moon.pkg", "examples/basic/pkg.generated.mbti",
+    "tools/demo.py",
     "tools/check_package.py", "tools/check_https.py", "tools/check_pcap.py", "tools/check_clients.py",
 } | {
     f"integration/{example}/{name}"
     for example in ("https", "pcap")
     for name in ("README.md", "moon.mod", "moon.pkg", "main.mbt")
 }
-EXPECTED = [
-    "ea1e247991e541e39bf918cb7cfa5139",
-    "t12i010000_0f2cb44170f4_000000000000",
-]
+
+
+def run(args, **kwargs):
+    return subprocess.run(args, check=True, timeout=600, **kwargs)
 
 
 def add_archive_option(parser):
@@ -33,9 +34,17 @@ def add_archive_option(parser):
 
 def extract_candidate(sdk, archive):
     if archive is None:
+        source = ROOT
+        if not (ROOT / ".moonignore").is_file():
+            # Unpacked ZIPs omit .moonignore. Keep the user's generated PCAP
+            # and any other local files out of the temporary rebuild.
+            source = sdk.parent / "source"
+            for name in RELEASE_FILES:
+                (source / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, source / name)
         version = re.search(r'^version = "([^"]+)"$', (ROOT / "moon.mod").read_text(), re.M).group(1)
-        subprocess.run(["moon", "package"], cwd=ROOT, check=True, timeout=600)
-        archive = ROOT / "_build" / "publish" / f"pangbit-moontlsfp-{version}.zip"
+        run(["moon", "package"], cwd=source)
+        archive = source / "_build" / "publish" / f"pangbit-moontlsfp-{version}.zip"
     with zipfile.ZipFile(archive) as package:
         names = package.namelist()
         if len(set(names)) != len(names):
@@ -49,6 +58,20 @@ def extract_candidate(sdk, archive):
                 raise SystemExit(f"archive differs from local source: {name}")
         package.extractall(sdk)
     print(f"Verified {len(names)} files in {archive}.", flush=True)
+
+
+def build_example(root, name):
+    # Separate workspaces keep the two examples' dependencies independent.
+    parent = root / (name + "-work")
+    parent.mkdir()
+    consumer = parent / "consumer"
+    shutil.copytree(root / "sdk" / "integration" / name, consumer)
+    run(["moon", "work", "init", "consumer", "../sdk"], cwd=parent)
+    run(["moon", "build", "--target", "native", "--deny-warn"], cwd=consumer)
+    app = next(parent.glob(f"**/native/debug/build/**/moontlsfp-{name}.exe"), None)
+    if app is None:
+        raise RuntimeError(f"packaged {name} executable not found")
+    return app
 
 
 def main():
@@ -69,17 +92,16 @@ def main():
             f'import {{ "{MODULE}@{version}", "moonbitstack/moontls@{tls}" }}\n',
             encoding="utf-8",
         )
-        for name in ["main.mbt", "moon.pkg"]:
-            (consumer / name).write_bytes((sdk / "examples" / "basic" / name).read_bytes())
-        subprocess.run(["moon", "work", "init", "consumer", "sdk"], cwd=workspace, check=True)
-        result = subprocess.run(
-            ["moon", "run", ".", "--target", "native", "--deny-warn"],
-            cwd=consumer, check=True, capture_output=True, text=True,
+        # The library's black-box suite imports only public APIs. Reuse it
+        # outside the SDK to exercise the same expectations as a downstream user.
+        (consumer / "moon.pkg").write_text(
+            f'import {{ "{MODULE}", "moonbitstack/moontls/msg", '
+            '"moonbitstack/moontls/ext" } for "test"\n',
+            encoding="utf-8",
         )
-        actual = result.stdout.strip().splitlines()
-        if actual != EXPECTED:
-            raise SystemExit(f"packaged example output differs: {actual!r}")
-        print("Standalone consumer: both fingerprints match the expected output.")
+        shutil.copyfile(sdk / "moontlsfp_test.mbt", consumer / "public_test.mbt")
+        run(["moon", "work", "init", "consumer", "sdk"], cwd=workspace)
+        run(["moon", "test", ".", "--target", "native", "--deny-warn"], cwd=consumer)
 
 
 if __name__ == "__main__":

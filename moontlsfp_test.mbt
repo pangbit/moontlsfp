@@ -73,11 +73,12 @@ test "byte and typed entry points agree on a complete synthetic handshake" {
 }
 
 ///|
-test "missing extensions use a zero JA4 extension component" {
+// Deliberately synthetic. Without supported_versions, JA4 uses the legacy
+// version even when the only cipher suite is from TLS 1.3.
+test "synthetic Hello without extensions uses its legacy version" {
   let f = @moontlsfp.fingerprint(hello([0x1301], []))
   assert_eq(f.ja3, "ea1e247991e541e39bf918cb7cfa5139")
-  assert_true(f.ja4.has_prefix("t12i010000_"))
-  assert_true(f.ja4.has_suffix("_000000000000"))
+  assert_eq(f.ja4, "t12i010000_0f2cb44170f4_000000000000")
 }
 
 ///|

@@ -10,8 +10,9 @@ import subprocess
 import tempfile
 import time
 
-from check_package import add_archive_option, extract_candidate
-from check_pcap import run, write_capture
+from check_https import issue_certificate
+from check_package import add_archive_option, build_example, extract_candidate, run
+from check_pcap import write_capture
 
 
 GO_SOURCE = r"""
@@ -37,20 +38,6 @@ func main() {
     fmt.Print(string(body))
 }
 """
-
-
-def build(root, name):
-    # Separate workspaces keep the two examples' dependencies independent.
-    parent = root / (name + "-work")
-    parent.mkdir()
-    workspace = parent / "consumer"
-    shutil.copytree(root / "sdk" / "integration" / name, workspace)
-    run(["moon", "work", "init", "consumer", "../sdk"], cwd=parent)
-    run(["moon", "build", "--target", "native", "--deny-warn"], cwd=workspace)
-    app = next(parent.glob(f"**/native/debug/build/**/moontlsfp-{name}.exe"), None)
-    if app is None:
-        raise RuntimeError(f"packaged {name} executable not found")
-    return app
 
 
 def first_hello_records(data):
@@ -146,11 +133,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="moontlsfp-clients-") as tmp:
         ws = Path(tmp)
         extract_candidate(ws / "sdk", args.archive)
-        server, pcap = (build(ws, name) for name in ("https", "pcap"))
-        cert, key = ws / "cert.pem", ws / "key.pem"
-        run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-             "-days", "1", "-subj", "/CN=localhost", "-addext",
-             "subjectAltName=IP:127.0.0.1", "-out", cert, "-keyout", key], capture_output=True)
+        server, pcap = (build_example(ws, name) for name in ("https", "pcap"))
+        cert, key = issue_certificate(ws)
         go_main, go_client = ws / "main.go", ws / "go-client"
         go_main.write_text(GO_SOURCE)
         run(["go", "build", "-o", go_client, go_main])

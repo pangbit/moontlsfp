@@ -31,18 +31,27 @@ jobs:
           test "$(moonc -v | cut -d' ' -f1)" = "v$MOONBIT_TOOLCHAIN"
       - run: moon update
       - run: moon fmt --check
+      - run: moon fmt --check
+        working-directory: integration/https
+      - run: moon fmt --check
+        working-directory: integration/pcap
       - run: moon check --target native --deny-warn
       - run: moon build --target native --release --deny-warn
       - run: moon test --target native --deny-warn
       - run: moon test --target native --release --deny-warn
-      - run: moon run examples/basic --target native
       - run: moon info
       - name: Check committed interfaces
         run: test -z "$(git status --porcelain=v1 --untracked-files=all -- ':(glob)**/pkg.generated.mbti')"
       - name: Verify packaged library in a standalone consumer
         run: python3 tools/check_package.py
-      - name: Verify the standalone loopback HTTPS consumer
+      - name: Run the loopback HTTPS example with TLS 1.2 and 1.3
         if: runner.os == 'Linux'
-        run: python3 tools/check_https.py --archive _build/publish/pangbit-moontlsfp-*.zip
+        run: python3 tools/demo.py https --tls both --archive _build/publish/pangbit-moontlsfp-*.zip
+      - name: Generate and read a synthetic PCAP
+        run: |
+          python3 tools/demo.py fixture "$RUNNER_TEMP/sample.pcap"
+          python3 tools/demo.py fixture "$RUNNER_TEMP/repeat.pcap"
+          cmp "$RUNNER_TEMP/sample.pcap" "$RUNNER_TEMP/repeat.pcap"
+          python3 tools/demo.py pcap "$RUNNER_TEMP/sample.pcap" --archive _build/publish/pangbit-moontlsfp-*.zip
       - name: Verify the standalone MoonCap consumer
         run: python3 tools/check_pcap.py --archive _build/publish/pangbit-moontlsfp-*.zip

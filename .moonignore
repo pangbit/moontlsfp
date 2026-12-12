@@ -12,11 +12,6 @@
 !/CONTRIBUTING.md
 !/docs/
 !/docs/compatibility.md
-!/examples/
-!/examples/basic/
-!/examples/basic/main.mbt
-!/examples/basic/moon.pkg
-!/examples/basic/pkg.generated.mbti
 !/integration/
 !/integration/https/
 !/integration/pcap/
@@ -29,6 +24,7 @@
 !/integration/pcap/moon.pkg
 !/integration/pcap/README.md
 !/tools/
+!/tools/demo.py
 !/tools/check_clients.py
 !/tools/check_https.py
 !/tools/check_package.py
