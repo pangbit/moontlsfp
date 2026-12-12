@@ -21,26 +21,43 @@ checking their provenance and license. FoxIO licenses the client JA4
 method separately from the other JA4+ methods; those other methods
 are outside this project.
 
-The local packaging smoke test is `python3 tools/check_package.py`. It
-extracts the candidate ZIP into a disposable workspace and verifies
-the two fingerprints from a standalone consumer. It does not download
-a published version or exercise HTTPS. The separate
-`tools/check_https.py` checks a real, certificate-verified loopback HTTP
-response over both TLS 1.2 and 1.3. `tools/check_pcap.py` checks a
-synthetic PCAP using MoonCap, including a gap and a conflicting segment.
-Neither example establishes parity with an independent capture corpus.
+## Package and CI checks
 
-Acceptance evidence to collect before release:
+`python3 tools/check_package.py` builds a local ZIP and checks the exact
+file list and contents against the checkout. A temporary consumer imports
+the library and the public moontls message package, runs the basic example
+and checks both fingerprints. To reuse an existing candidate, pass
+[`--archive` to the checks](../README.md#verify-a-candidate-zip).
+Each consumer uses a temporary MoonBit workspace and the sources in that
+ZIP. Dependencies such as moontls and MoonCap still need to be available.
 
-1. Pin the reference versions and compare both raw and hashed outputs for
-   synthetic or redistributable TLS 1.2/1.3 fixtures.
-2. Build a separate consumer and prove a live loopback HTTPS response is
-   identical with the observer enabled and disabled, using stock moontls.
-3. Pass a checked offline TCP stream from MoonCap to the same library.
-4. Test TCP splitting and TLS record fragmentation separately; no
-   fingerprint may be emitted from truncated input.
-5. Install the exact packaged candidate in a fresh consumer. GitHub CI,
-   registry publication and external acceptance are separate milestones.
+The CI workflow targets Ubuntu 24.04 and macOS 15 with MoonBit
+`1.0.0-rc2+ca74ebe6d`. Both jobs check formatting, native compilation,
+debug and release tests, the basic example and the committed interfaces.
+They run the standalone consumer and [MoonCap](../integration/pcap/README.md)
+checks against one ZIP per job. Linux also checks the same ZIP with
+[loopback HTTPS](../integration/https/README.md), comparing certificate-verified
+responses with observation on and off for TLS 1.2 and 1.3.
+The optional client and TShark comparisons run separately.
+
+## Local evidence and limits
+
+Unit tests cover TCP splits and TLS record fragmentation separately,
+including truncated input and the first terminal result. The MoonCap
+example accepts a synthetic out-of-order flow with duplicate bytes and
+rejects a gap or conflicting retransmission.
+
+Eight loopback handshakes were checked against TShark 4.6.9. macOS covered
+curl with TLS 1.2, Go with TLS 1.2 and 1.3, and headless Chrome with TLS 1.3.
+Linux covered curl and Go with both versions. For Linux, the comparison
+used an offline replay of the same test handshakes. All 32 field comparisons
+matched across the live observer, MoonCap and TShark. The replay files
+contained reconstructed test traffic and are excluded from the package.
+
+These checks cover locally generated inputs. The independent capture
+corpus remains an open release gate. A GitHub Actions run, a fresh install
+from Mooncakes after publication and external acceptance are separate
+milestones.
 
 ## Pinned TShark comparison
 
