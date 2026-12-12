@@ -15,13 +15,16 @@ EXPECTED = [
 ]
 
 
-def frame(seq, payload, flags=0x18):
+def frame(seq, payload, flags=0x18, *, client_port=40000, reverse=False):
     ethernet = bytes.fromhex("0200000000020200000000010800")
+    client, server = bytes((192, 0, 2, 1)), bytes((192, 0, 2, 2))
+    src, dst = (server, client) if reverse else (client, server)
+    ports = (443, client_port) if reverse else (client_port, 443)
     ip = struct.pack(
         ">BBHHHBBH4s4s", 0x45, 0, 40 + len(payload), 0, 0, 64, 6, 0,
-        bytes((192, 0, 2, 1)), bytes((192, 0, 2, 2)),
+        src, dst,
     )
-    tcp = struct.pack(">HHIIBBHHH", 40000, 443, seq, 0, 0x50, flags, 65535, 0, 0)
+    tcp = struct.pack(">HHIIBBHHH", *ports, seq, 0, 0x50, flags, 65535, 0, 0)
     return ethernet + ip + tcp + payload
 
 
@@ -43,6 +46,8 @@ def write_capture(path, mode, record=None):
     if record is None:
         # Fixed TLS 1.2 input with a matching suite, no optional extensions.
         record = tls_record([0x009C], [])
+    if mode == "truncated":
+        record = record[:-1]
     split = 17
     first = record[:split]
     after = record[split:]
@@ -51,11 +56,35 @@ def write_capture(path, mode, record=None):
         packets += [frame(1001, first), frame(1001, first)]
     if mode == "conflict":
         packets += [frame(1001, bytes((first[0] ^ 1,)) + first[1:])]
+    elif mode == "syn-ack":
+        packets[0] = frame(1000, b"", 0x12)
+    elif mode == "wrap":
+        packets = [frame(0xFFFFFFFF, b"", 0x02), frame(0, record)]
+    elif mode == "mixed-direction":
+        # Both endpoints use port 443 and share a direction-independent flow key.
+        packets = [frame(1000, b"", 0x02, client_port=443),
+                   frame(1001, record, client_port=443, reverse=True)]
     with path.open("xb") as out:
         out.write(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         for index, packet in enumerate(packets):
             out.write(struct.pack("<IIII", 1, index, len(packet), len(packet)))
             out.write(packet)
+
+
+def tshark_values(tshark, path):
+    lines = run(
+        [tshark, "-n", "-r", path, "-d", "tcp.port==443,tls",
+         "-o", "tcp.reassemble_out_of_order:TRUE", "-Y", "tls.handshake.type==1",
+         "-T", "fields", "-e", "tls.handshake.ja3_full", "-e", "tls.handshake.ja3",
+         "-e", "tls.handshake.ja4_r", "-e", "tls.handshake.ja4"],
+        capture_output=True, text=True,
+    ).stdout.splitlines()
+    if len(lines) != 1:
+        raise RuntimeError(f"{path.name}: expected exactly one decoded ClientHello")
+    fields = lines[0].split("\t")
+    if len(fields) != 4 or not all(fields):
+        raise RuntimeError(f"{path.name}: incomplete TShark fingerprints: {fields}")
+    return fields
 
 
 def compare_with_tshark(app, tshark, workspace):
@@ -97,32 +126,26 @@ def compare_with_tshark(app, tshark, workspace):
         path = workspace / f"ref-{name}.pcap"
         write_capture(path, "valid", record)
         actual = run([app, "--raw", path], capture_output=True, text=True).stdout.splitlines()
-        oracle = run(
-            [
-                tshark, "-n", "-r", path, "-d", "tcp.port==443,tls",
-                "-o", "tcp.reassemble_out_of_order:TRUE", "-Y", "tls.handshake.type==1",
-                "-T", "fields", "-e", "tls.handshake.ja3_full", "-e", "tls.handshake.ja3",
-                "-e", "tls.handshake.ja4_r", "-e", "tls.handshake.ja4",
-            ],
-            capture_output=True, text=True,
-        ).stdout.splitlines()
-        assert len(oracle) == 1, (name, oracle)
-        observed = oracle[0].split("\t")
+        observed = tshark_values(tshark, path)
         fingerprints[name] = actual
         if legacy and name == "bare-tls12":
             # Wireshark issue 20066, fixed in 4.2.9. Compare the other fields
             # exactly, and assert the dependency's legacy discrepancy explicitly.
-            assert actual[:3] == observed[:3], (name, actual, observed)
-            assert observed[3] == "t12i010000_0f2cb44170f4_e3b0c44298fc", observed
-            assert actual[3] == "t12i010000_0f2cb44170f4_000000000000", actual
+            if (observed[3] != "t12i010000_0f2cb44170f4_e3b0c44298fc"
+                    or actual != observed[:3] + ["t12i010000_0f2cb44170f4_000000000000"]):
+                raise RuntimeError(f"{name}: unexpected legacy result: {actual} vs {observed}")
             print("bare-tls12: three exact fields; known TShark 4.2.2 empty-extension hash difference.")
-        else:
-            assert actual == observed, (name, actual, observed)
-            print(f"{name}: JA3 and JA4 raw values and hashes all match.")
+            continue
+        if actual != observed:
+            raise RuntimeError(f"{name}: MoonCap and TShark differ: {actual} vs {observed}")
+        print(f"{name}: JA3 and JA4 raw values and hashes all match.")
     if not legacy:
-        assert fingerprints["grease-signature"] == fingerprints["tls13"]
-        assert fingerprints["tls13"][2].endswith("_0403,0804,0401")
-        assert fingerprints["alpn-space"][2].split("_", 1)[0].endswith("21")
+        if fingerprints["grease-signature"] != fingerprints["tls13"]:
+            raise RuntimeError("GREASE signature changed the fingerprints")
+        if not fingerprints["tls13"][2].endswith("_0403,0804,0401"):
+            raise RuntimeError("JA4 signature order changed")
+        if not fingerprints["alpn-space"][2].split("_", 1)[0].endswith("21"):
+            raise RuntimeError("JA4 did not encode the ALPN endpoints in hex")
 
 
 def main():
@@ -134,7 +157,7 @@ def main():
         workspace = Path(path)
         extract_candidate(workspace / "sdk", args.archive)
         app = build_example(workspace, "pcap")
-        for mode in ("valid", "gap", "conflict"):
+        for mode in ("valid", "mixed-direction", "wrap", "syn-ack", "gap", "conflict", "truncated"):
             fixture = workspace / f"{mode}.pcap"
             write_capture(fixture, mode)
             result = subprocess.run([app, fixture], text=True, capture_output=True, timeout=10)
@@ -142,8 +165,9 @@ def main():
             if mode == "valid":
                 if result.returncode != 0 or output != EXPECTED:
                     raise RuntimeError(f"unexpected synthetic PCAP result: {result}")
-            elif result.returncode == 0 or output:
-                raise RuntimeError(f"{mode}: expected rejection without any fingerprint")
+            elif (result.returncode != 1 or output
+                  or "no complete, unambiguous ClientHello" not in result.stderr):
+                raise RuntimeError(f"{mode}: expected a clean rejection without a fingerprint: {result}")
             print(f"MoonCap consumer: {mode} passed.")
         if args.tshark:
             compare_with_tshark(app, args.tshark, workspace)

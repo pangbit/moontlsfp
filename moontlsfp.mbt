@@ -32,10 +32,15 @@ fn hex_digit(value : Int32) -> Char {
 }
 
 ///|
-fn hex4(value : Int32) -> String {
-  let b = StringBuilder()
-  for shift in [12, 8, 4, 0] {
-    b.write_char(hex_digit((value >> shift) & 15))
+fn hex_codes(values : Array[Int32]) -> String {
+  let b = StringBuilder(capacity=values.length() * 5)
+  for i, value in values {
+    if i > 0 {
+      b.write_char(',')
+    }
+    for shift = 12; shift >= 0; shift = shift - 4 {
+      b.write_char(hex_digit((value >> shift) & 15))
+    }
   }
   b.to_string()
 }
@@ -87,7 +92,7 @@ fn codes(
     raise InvalidExtension(code)
   }
   let n = if prefix == 1 { bytes[0].to_int() } else { u16_at(bytes, 0) }
-  if n != bytes.length() - prefix || n % width != 0 {
+  if n == 0 || n != bytes.length() - prefix || n % width != 0 {
     raise InvalidExtension(code)
   }
   let out : Array[Int32] = []
@@ -108,13 +113,19 @@ fn alpn_first(hello : @msg.Hello) -> String raise FingerprintError {
   if bytes.length() < 2 || u16_at(bytes, 0) != bytes.length() - 2 {
     raise InvalidExtension(16)
   }
+  // Check every length before applying JA4's empty-list/empty-first fallback.
+  for i = 2; i < bytes.length(); {
+    let size = bytes[i].to_int()
+    let next = i + 1 + size
+    if next > bytes.length() || (i > 2 && size == 0) {
+      raise InvalidExtension(16)
+    }
+    continue next
+  }
   if bytes.length() == 2 || bytes[2].to_int() == 0 {
     return "00"
   }
   let end = 3 + bytes[2].to_int()
-  if end > bytes.length() {
-    raise InvalidExtension(16)
-  }
   let first = bytes[3].to_int()
   let last = bytes[end - 1].to_int()
   let out = StringBuilder()
@@ -156,7 +167,7 @@ fn count2(count : Int32) -> String {
 /// Compute the TCP-client profile from a parsed moontls ClientHello.
 /// Values describe a visible handshake, not client identity.
 pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
-  let suite_ids = kept(hello.suites.copy())
+  let suite_ids = kept(hello.suites)
   let extension_ids = kept(hello.extensions.map(ext => ext.kind.code()))
   let groups = kept(codes(hello, 10, 2, 2))
   let points = codes(hello, 11, 1, 1)
@@ -167,30 +178,26 @@ pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
     groups.map(v => v.to_string()).join("-"),
     points.map(v => v.to_string()).join("-"),
   ].join(",")
-  let versions = kept(codes(hello, 43, 1, 2))
-  let mut version = if lookup(hello, 43) is None { hello.version } else { 0 }
+  let versions = codes(hello, 43, 1, 2)
+  let mut version = if versions.is_empty() { hello.version } else { 0 }
   for item in versions {
-    if item > version {
+    if !grease(item) && item > version {
       version = item
     }
   }
   let sni = if lookup(hello, 0) is Some(_) { "d" } else { "i" }
   let prefix = "t\{version_name(version)}\{sni}\{count2(suite_ids.length())}\{count2(extension_ids.length())}\{alpn_first(hello)}"
   suite_ids.sort()
-  let ext_ids = extension_ids.filter(code => code != 0 && code != 16)
-  ext_ids.sort()
-  let suite_raw = suite_ids.map(hex4).join(",")
-  let ext_raw = ext_ids.map(hex4).join(",")
-  let sig_raw = kept(codes(hello, 13, 2, 2)).map(hex4).join(",")
+  extension_ids.retain(code => code != 0 && code != 16)
+  extension_ids.sort()
+  let suite_raw = hex_codes(suite_ids)
+  let ext_raw = hex_codes(extension_ids)
+  let sig_raw = hex_codes(kept(codes(hello, 13, 2, 2)))
   let hash_input = if sig_raw == "" { ext_raw } else { ext_raw + "_" + sig_raw }
   {
     ja3: hex_bytes(@md5.hash(@utf8.encode(ja3_raw)[:]), 16),
     ja3_raw,
-    ja4: prefix +
-    "_" +
-    short_sha(suite_raw) +
-    "_" +
-    (if ext_raw == "" { "000000000000" } else { short_sha(hash_input) }),
+    ja4: prefix + "_" + short_sha(suite_raw) + "_" + short_sha(hash_input),
     ja4_raw: prefix + "_" + suite_raw + "_" + hash_input,
   }
 }

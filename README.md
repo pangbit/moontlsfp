@@ -72,25 +72,21 @@ no fingerprint. See [MoonCap input and direct invocation](integration/pcap/READM
 
 ## Verify a candidate ZIP
 
-From a checkout, build the ZIP and run its own examples in a fresh directory.
-For an existing candidate, set `archive` to its absolute path and start at
-`work=`.
+Run these commands in a trusted checkout of the intended revision.
+For an existing candidate, set
+`archive` to its absolute path and start with `python3 tools/check_package.py`.
 
 ```sh
 moon package
 archive="$PWD/_build/publish/pangbit-moontlsfp-0.1.0.zip"
-work="$(mktemp -d)"
-python3 -m zipfile -e "$archive" "$work"
-cd "$work"
-python3 tools/demo.py https --archive "$archive"
-python3 tools/demo.py fixture hello.pcap
-python3 tools/demo.py pcap hello.pcap --raw --archive "$archive"
 python3 tools/check_package.py --archive "$archive"
+python3 tools/demo.py https --archive "$archive"
+python3 tools/demo.py pcap --raw --archive "$archive"
 ```
 
-`--archive` checks the file list and bytes against this revision and builds
-from that exact ZIP. The last command runs the public API tests in a
-separate consumer.
+Each command with `--archive` compares the file list and bytes with the
+checkout and builds from the verified ZIP in a temporary workspace.
+`check_package.py` runs the public API tests in a separate consumer.
 
 ## Other inputs and scope
 

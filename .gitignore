@@ -3,6 +3,7 @@ _build/
 target/
 .mooncakes/
 .moonagent/
+.codegraph/
 *.key
 *.pem
 .env*

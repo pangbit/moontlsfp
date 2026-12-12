@@ -87,16 +87,96 @@ test "truncated ClientHello has no result" {
 }
 
 ///|
-test "malformed relevant extension fails without a fingerprint" {
-  let h = hello([0x1301], [extension(10, b"\x00\x04\x00\x1d")])
-  let rejected = try {
-    ignore(@moontlsfp.fingerprint(h))
-    false
-  } catch {
-    InvalidExtension(10) => true
-    _ => false
+fn check_invalid_extension(code : Int32, data : Bytes) -> Unit raise {
+  let h = hello([0x1301], [extension(code, data)])
+  try @moontlsfp.fingerprint(h) catch {
+    InvalidExtension(id) => assert_eq(id, code)
+  } noraise {
+    _ => fail("accepted malformed extension \{code}")
   }
-  assert_true(rejected)
+  let stream = @moontlsfp.ClientHelloStream::new()
+  let rejected = @moontlsfp.Rejected(@moontlsfp.MalformedHello)
+  assert_eq(stream.push(record(@msg.hello(h)[:])[:]), rejected)
+  assert_eq(stream.finish(), rejected)
+}
+
+///|
+test "extension vectors must contain at least one complete code" {
+  check_invalid_extension(10, b"\x00")
+  check_invalid_extension(10, b"\x00\x04\x00\x1d")
+  check_invalid_extension(10, b"\x00\x00")
+  check_invalid_extension(11, b"\x00")
+  check_invalid_extension(13, b"\x00\x00")
+  check_invalid_extension(43, b"\x00")
+  check_invalid_extension(43, b"\x01\x03")
+}
+
+///|
+test "ALPN checks the entire list for malformed names" {
+  check_invalid_extension(16, b"\x00\x03\x01x")
+  check_invalid_extension(16, b"\x00\x05\x02h2\x02x")
+  check_invalid_extension(16, b"\x00\x04\x02h2\x00")
+  check_invalid_extension(16, b"\x00\x02\x00\x01")
+  check_invalid_extension(16, b"\x00\x02\x02h")
+}
+
+///|
+test "JA4 uses only the first ALPN name and preserves the empty fallback" {
+  for
+    (data, suffix) in [
+      (b"\x00\x00", "00"),
+      (b"\x00\x04\x00\x02h2", "00"),
+      (b"\x00\x05\x01x\x02h2", "xx"),
+      (b"\x00\x0c\x02h2\x08http/1.1", "h2"),
+    ] {
+    let f = @moontlsfp.fingerprint(hello([0x1301], [extension(16, data)]))
+    assert_eq(f.ja4_raw, "t12i0101\{suffix}_1301_")
+  }
+}
+
+///|
+test "JA4 sorting leaves caller arrays and JA3 wire order intact" {
+  let h = hello([0x1302, 0x1301], [
+    extension(43, b"\x06\x03\x03\xfa\xfa\x03\x04"),
+    extension(11, b"\x01\x00"),
+  ])
+  let f = @moontlsfp.fingerprint(h)
+  assert_eq(f.ja3_raw, "771,4866-4865,43-11,,0")
+  assert_eq(f.ja4_raw, "t13i020200_1301,1302_000b,002b")
+  assert_eq(@moontlsfp.fingerprint(h), f)
+  assert_eq(h.suites, [0x1302, 0x1301])
+}
+
+///|
+test "JA4 legacy and unknown versions use the specified two-character codes" {
+  let base = hello([0x009c], [])
+  for
+    (version, name) in [
+      (0x0002, "s2"),
+      (0x0300, "s3"),
+      (0x0301, "10"),
+      (0x0302, "11"),
+      (0x0303, "12"),
+      (0x1234, "00"),
+    ] {
+    let f = @moontlsfp.fingerprint({ ..base, version, })
+    assert_eq(f.ja4_raw, "t\{name}i010000_009c_")
+  }
+}
+
+///|
+test "JA4 caps counts without truncating the list and omits GREASE-only lists" {
+  let suites = Array::makei(100, i => i)
+  let many = @moontlsfp.fingerprint(
+    hello(suites, [extension(43, b"\x02\x03\x02")]),
+  )
+  assert_true(many.ja4_raw.has_prefix("t11i990100_0000,0001,"))
+  assert_true(many.ja4_raw.has_suffix(",0063_002b"))
+  let grease = @moontlsfp.fingerprint(
+    hello([0xaaaa], [extension(43, b"\x02\xfa\xfa")]),
+  )
+  assert_eq(grease.ja4_raw, "t00i000100__002b")
+  assert_true(grease.ja4.has_prefix("t00i000100_000000000000_"))
 }
 
 ///|
@@ -141,6 +221,25 @@ test "handshake header and body can cross different TLS records" {
 }
 
 ///|
+test "fragmented handshake ignores trailing messages but waits for its last record" {
+  let h = hello([0x1301], [extension(21, Bytes::make(17000, b'\x00'))])
+  let frame = @msg.hello(h)
+  let wire = record(frame[:1]) +
+    record(frame[1:4]) +
+    record(frame[4:16388]) +
+    record((frame[16388:].to_owned() + @msg.hello(hello([0x1302], [])))[:])
+  let expected = @moontlsfp.Found(@moontlsfp.fingerprint(h))
+  let stream = @moontlsfp.ClientHelloStream::new()
+  assert_eq(stream.push(wire[:]), expected)
+  let split = @moontlsfp.ClientHelloStream::new()
+  let last = wire.length() - 1
+  for i in 0..<last {
+    assert_eq(split.push(wire[i:i + 1]), @moontlsfp.NeedMore)
+  }
+  assert_eq(split.push(wire[last:]), expected)
+}
+
+///|
 test "truncated terminal TLS record does not emit a fingerprint" {
   let h = hello([0x1301], [])
   let frame = @msg.hello(h) + b"\x01"
@@ -181,6 +280,20 @@ test "refuse unexpected or oversized record headers" {
   assert_eq(
     s2.push(b"\x16\x03\x03\x40\x01"[:]),
     @moontlsfp.Rejected(@moontlsfp.MalformedRecord),
+  )
+}
+
+///|
+test "distinguish a different handshake from a malformed ClientHello body" {
+  let other = @moontlsfp.ClientHelloStream::new()
+  assert_eq(
+    other.push(record(b"\x02\x00\x00\x00"[:])[:]),
+    @moontlsfp.Rejected(@moontlsfp.NotClientHello),
+  )
+  let malformed = @moontlsfp.ClientHelloStream::new()
+  assert_eq(
+    malformed.push(record(b"\x01\x00\x00\x00"[:])[:]),
+    @moontlsfp.Rejected(@moontlsfp.MalformedHello),
   )
 }
 

@@ -12,7 +12,7 @@ import time
 
 from check_https import issue_certificate
 from check_package import add_archive_option, build_example, extract_candidate, run
-from check_pcap import write_capture
+from check_pcap import tshark_values, write_capture
 
 
 GO_SOURCE = r"""
@@ -57,19 +57,6 @@ def first_hello_records(data):
                 return data[:end]
         offset = end
     raise RuntimeError("expected only complete first-ClientHello records")
-
-
-def tshark_values(tshark, path):
-    lines = run(
-        [tshark, "-n", "-r", path, "-d", "tcp.port==443,tls",
-         "-o", "tcp.reassemble_out_of_order:TRUE", "-Y", "tls.handshake.type==1",
-         "-T", "fields", "-e", "tls.handshake.ja3_full", "-e", "tls.handshake.ja3",
-         "-e", "tls.handshake.ja4_r", "-e", "tls.handshake.ja4"],
-        capture_output=True, text=True,
-    ).stdout.splitlines()
-    if len(lines) != 1:
-        raise RuntimeError(f"{path.name}: expected exactly one decoded ClientHello")
-    return lines[0].split("\t")
 
 
 def one(workspace, server, pcap, cert, key, name, version, client_command, tshark):

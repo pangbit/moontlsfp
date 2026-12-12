@@ -22,6 +22,8 @@ completed the ClientHello. The server flushes pending TLS output and reads
 the decrypted HTTP request through stock moontls. A rejected observation
 stops only the observer.
 
+Both connections must negotiate the requested TLS version. The launcher
+checks the server's negotiated version separately from the client offer in JA4.
 Both requests must return HTTP 200 and the body `fingerprint` followed
 by a newline. The launcher prints the response summary and the observed
 `ja3` and `ja4` once per TLS version. This one-request sample has a timeout

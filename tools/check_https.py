@@ -16,7 +16,8 @@ def issue_certificate(workspace):
         [
             "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
             "-days", "1", "-subj", "/CN=localhost", "-addext",
-            "subjectAltName=IP:127.0.0.1", "-out", cert, "-keyout", key,
+            "subjectAltName=IP:127.0.0.1", "-addext", "extendedKeyUsage=serverAuth",
+            "-out", cert, "-keyout", key,
         ],
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
     )
@@ -48,7 +49,18 @@ def connect(workspace, executable, cert, key, mode, version):
             out, err = server.communicate(timeout=6)
             if server.returncode != 0:
                 raise RuntimeError(err)
-            return result.stdout[-3:].decode("ascii"), result.stdout[:-3], out.splitlines()
+            # JA4 describes the offer. Check the negotiated version on both connections.
+            logs = out.splitlines()
+            negotiated = {"tls_version=771": "1.2", "tls_version=772": "1.3"}.get(
+                logs[0] if logs else None, "unknown"
+            )
+            if negotiated != version:
+                raise SystemExit(f"Requested TLS {version}, negotiated TLS {negotiated} with observer {mode}.")
+            return result.stdout[-3:].decode("ascii"), result.stdout[:-3], logs[1:]
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == 4:
+                raise SystemExit(f"This curl build cannot run the TLS {version} check.") from exc
+            raise
         finally:
             if server.poll() is None:
                 server.kill()
@@ -67,7 +79,7 @@ def run_https(archive, versions):
                 raise RuntimeError(f"TLS {version}: unexpected HTTPS response or baseline output")
             prefix = "ja4=t" + version.replace(".", "")
             if (len(logs) != 2 or not re.fullmatch(r"ja3=[0-9a-f]{32}", logs[0])
-                    or not re.fullmatch(prefix + r"[A-Za-z0-9]{7}_[0-9a-f]{12}_[0-9a-f]{12}", logs[1])):
+                    or not re.fullmatch(prefix + r"[di][0-9]{4}[A-Za-z0-9]{2}_[0-9a-f]{12}_[0-9a-f]{12}", logs[1])):
                 raise RuntimeError(f"TLS {version}: expected one JA3 and one JA4")
             print(f"TLS {version}  HTTP {status}  body={body.decode().strip()}  observer=off,on")
             print(*logs, sep="\n")

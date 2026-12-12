@@ -34,22 +34,22 @@ async fn demo(
   )
   let observer = @fp.ClientHelloStream::new()
   let mut observation = @fp.NeedMore
-  let request : Array[Byte] = []
-  let received_hello : Array[Byte] = []
+  let received_hello = Buffer()
+  let end_of_headers = 0x0d0a0d0aU // CRLF CRLF
+  let mut tail = 0U
+  let mut header_size = 0
 
-  while request.length() < 16384 {
+  while tail != end_of_headers {
     guard @io.Reader::read_some(sock, max_len=if watch { 17 } else { 4096 })
       is Some(data) else {
-      abort("client closed before a complete request")
+      fail("client closed before a complete request")
     }
     if watch && observation is NeedMore {
       if hello_path is Some(_) {
         guard received_hello.length() + data.length() <= 131072 else {
-          abort("test ClientHello capture exceeded its byte limit")
+          fail("test ClientHello capture exceeded its byte limit")
         }
-        for byte in data {
-          received_hello.push(byte)
-        }
+        received_hello.write_bytesview(data[:])
       }
       observation = observer.push(data[:])
     }
@@ -57,29 +57,30 @@ async fn demo(
     conn.receive(data[:])
     flush_tls(sock, conn)
     for byte in conn.read() {
-      request.push(byte)
-    }
-    if @utf8.decode_lossy(Bytes::from_array(request[:])[:]).contains("\r\n\r\n") {
-      conn.write(
-        b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nfingerprint\n"[:],
-      )
-      conn.close()
-      flush_tls(sock, conn)
-      if observation is Found(f) {
-        println("ja3=\{f.ja3}")
-        println("ja4=\{f.ja4}")
-        if hello_path is Some(path) {
-          @fs.write_file(path, Bytes::from_array(received_hello[:]))
-          println("ja3_raw=\{f.ja3_raw}")
-          println("ja4_raw=\{f.ja4_raw}")
-          println("tls_version=\{conn.version().unwrap().code()}")
-          println("alpn=\{conn.alpn().unwrap_or("")}")
-        }
+      guard header_size < 16384 else { fail("demo request too large") }
+      header_size += 1
+      tail = (tail << 8) | byte.to_uint()
+      if tail == end_of_headers {
+        break
       }
-      return
     }
   }
-  abort("demo request too large")
+  conn.write(
+    b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nfingerprint\n"[:],
+  )
+  conn.close()
+  flush_tls(sock, conn)
+  println("tls_version=\{conn.version().unwrap().code()}")
+  if observation is Found(f) {
+    println("ja3=\{f.ja3}")
+    println("ja4=\{f.ja4}")
+    if hello_path is Some(path) {
+      @fs.write_file(path, received_hello.to_bytes())
+      println("ja3_raw=\{f.ja3_raw}")
+      println("ja4_raw=\{f.ja4_raw}")
+      println("alpn=\{conn.alpn().unwrap_or("")}")
+    }
+  }
 }
 
 ///|
@@ -88,7 +89,7 @@ async fn main {
     [_, cert, key, port, "off"] => (cert, key, port, false, None)
     [_, cert, key, port, "on"] => (cert, key, port, true, None)
     [_, cert, key, port, "record", path] => (cert, key, port, true, Some(path))
-    _ => abort("usage: demo CERT KEY PORT_FILE on|off|record [HELLO_FILE]")
+    _ => fail("usage: demo CERT KEY PORT_FILE on|off|record [HELLO_FILE]")
   }
   @async.with_timeout(15000, () => demo(cert, key, port, watch, hello_path))
 }

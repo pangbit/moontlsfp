@@ -21,6 +21,28 @@ checking their provenance and license. FoxIO licenses the client JA4
 method separately from the other JA4+ methods; those other methods
 are outside this project.
 
+## Input validation
+
+The body decoder delegates ClientHello structure and duplicate extension
+checks to moontls. The typed entry point expects a parsed Hello. Both
+paths reject a present but empty list of groups, point formats, signature
+algorithms or versions, as well as lengths that do not match the data.
+See [RFC 9846 §4.3](https://datatracker.ietf.org/doc/html/rfc9846#section-4.3)
+and [RFC 8422 §5.1.2](https://www.rfc-editor.org/rfc/rfc8422.html#section-5.1.2).
+
+Only the first ALPN name contributes to JA4. All names must fit within
+the list, and subsequent names must be nonempty
+([RFC 7301 §3.1](https://www.rfc-editor.org/rfc/rfc7301.html#section-3.1)).
+For an empty list or empty first name, the observer preserves the
+[JA4 fallback](https://github.com/FoxIO-LLC/ja4/blob/main/technical_details/JA4.md#alpn-extension-value)
+of `00`. A fingerprint does not certify that the handshake is valid TLS.
+
+These list errors raise `InvalidExtension` from the typed and body APIs.
+The stream reports `Rejected(MalformedHello)` and retains that
+result. It waits for the end of the record containing the first ClientHello
+and ignores any later messages. Call `finish()` at EOF to distinguish an
+incomplete stream from a pending read.
+
 ## Package and CI checks
 
 `python3 tools/check_package.py` builds a local ZIP and checks the exact

@@ -7,7 +7,6 @@ import {
   "moonbitstack/moontls/tls",
   "moonbitstack/mooncred/x509",
   "moonbitlang/core/env",
-  "moonbitlang/core/encoding/utf8",
 }
 
 pkgtype(kind: "executable")

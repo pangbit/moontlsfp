@@ -7,7 +7,7 @@ fn observe(bytes : BytesView) -> @fp.Fingerprints? {
   guard @flow.TcpReassembler::new(262144) is Ok(reassembler) else {
     return None
   }
-  let mut selected : @flow.FlowKey? = None
+  let mut selected : @flow.FlowIdentity? = None
   let mut beginning : UInt32? = None
   for record in cap.records {
     guard @link.decode_link(record) is Ok(link) else { continue }
@@ -25,10 +25,13 @@ fn observe(bytes : BytesView) -> @fp.Fingerprints? {
       return None
     }
     match selected {
-      Some(key) => if key != identity.key { return None }
-      None => selected = Some(identity.key)
+      Some(first) => if first != identity { return None }
+      None => selected = Some(identity)
     }
     let syn = (tcp.flags & 2) != 0
+    if syn && ((tcp.flags & 0x10) != 0 || tcp.sequence == 0xffffffffU) {
+      return None
+    }
     let seq = tcp.sequence + (if syn { 1 } else { 0 })
     if syn {
       if beginning is Some(previous) && previous != seq {
@@ -46,18 +49,14 @@ fn observe(bytes : BytesView) -> @fp.Fingerprints? {
     }
   }
   guard beginning is Some(start) else { return None }
-  let stream = @fp.ClientHelloStream::new()
-  let mut next = start
-  for range in reassembler.ranges() {
-    if range.sequence != next {
-      return None
-    }
-    if stream.push(range.data[:]) is Found(value) {
-      return Some(value)
-    }
-    next += range.data.length().reinterpret_as_uint()
+  // MoonCap coalesces adjacent bytes. Every later range follows a gap.
+  guard reassembler.ranges() is [first, ..] && first.sequence == start else {
+    return None
   }
-  None
+  match @fp.ClientHelloStream::new().push(first.data[:]) {
+    Found(value) => Some(value)
+    _ => None
+  }
 }
 
 ///|
@@ -65,11 +64,11 @@ async fn main {
   let (path, raw) = match @env.args() {
     [_, file] => (file, false)
     [_, "--raw", file] => (file, true)
-    _ => abort("usage: pcap [--raw] FILE")
+    _ => fail("usage: pcap [--raw] FILE")
   }
   let bytes = @fs.read_file(path).binary()
   guard observe(bytes[:]) is Some(value) else {
-    abort("no complete, unambiguous ClientHello in this capture")
+    fail("no complete, unambiguous ClientHello in this capture")
   }
   if raw {
     println(value.ja3_raw)

@@ -54,9 +54,14 @@ def extract_candidate(sdk, archive):
         if missing or extra:
             raise SystemExit(f"archive missing {sorted(missing)}, unexpected {sorted(extra)}")
         for name in names:
-            if package.read(name) != (ROOT / name).read_bytes():
+            expected = (ROOT / name).read_bytes()
+            with package.open(name) as member:
+                data = member.read(len(expected) + 1)
+            if data != expected:
                 raise SystemExit(f"archive differs from local source: {name}")
-        package.extractall(sdk)
+            target = sdk / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
     print(f"Verified {len(names)} files in {archive}.", flush=True)
 
 

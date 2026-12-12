@@ -65,23 +65,21 @@ ja4=t12i010000_dc2b145ead28_000000000000
 
 ## 验证候选 ZIP
 
-在源码目录打包后，进入全新目录运行包内示例。如果已有候选包，将 `archive`
-设为它的绝对路径，从 `work=` 这一行开始执行。
+在目标版本的可信源码目录中校验 ZIP 并运行包内示例。
+如果已有候选包，将 `archive` 设为它的绝对路径，从
+`python3 tools/check_package.py` 这一行开始执行。
 
 ```sh
 moon package
 archive="$PWD/_build/publish/pangbit-moontlsfp-0.1.0.zip"
-work="$(mktemp -d)"
-python3 -m zipfile -e "$archive" "$work"
-cd "$work"
-python3 tools/demo.py https --archive "$archive"
-python3 tools/demo.py fixture hello.pcap
-python3 tools/demo.py pcap hello.pcap --raw --archive "$archive"
 python3 tools/check_package.py --archive "$archive"
+python3 tools/demo.py https --archive "$archive"
+python3 tools/demo.py pcap --raw --archive "$archive"
 ```
 
-`--archive` 核对当前版本的文件清单和内容，直接从指定 ZIP 构建。
-最后一条命令在独立的下游项目中运行公开 API 测试。
+每条带 `--archive` 的命令都会将 ZIP 的文件清单和内容与源码目录逐一比对，
+再在临时工作区从校验过的 ZIP 构建。`check_package.py` 在独立的下游项目中
+运行公开 API 测试。
 
 ## 其他输入和范围
 
