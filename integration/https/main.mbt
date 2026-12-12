@@ -19,6 +19,7 @@ async fn demo(
   key_path : String,
   port_path : String,
   watch : Bool,
+  hello_path : String?,
 ) -> Unit {
   let cert = @x509.pem(@fs.read_file(cert_path).text())
   let key = @x509.PrivateKey::pem(@fs.read_file(key_path).text())
@@ -34,6 +35,7 @@ async fn demo(
   let observer = @fp.ClientHelloStream::new()
   let mut fingerprint : @fp.Fingerprints? = None
   let request : Array[Byte] = []
+  let received_hello : Array[Byte] = []
 
   while request.length() < 16384 {
     guard @io.Reader::read_some(sock, max_len=if watch { 17 } else { 4096 })
@@ -41,8 +43,21 @@ async fn demo(
       abort("client closed before a complete request")
     }
     if watch && fingerprint is None {
-      if observer.push(data[:]) is Found(value) {
-        fingerprint = Some(value)
+      if hello_path is Some(_) {
+        guard received_hello.length() + data.length() <= 131072 else {
+          abort("test ClientHello capture exceeded its byte limit")
+        }
+        for byte in data {
+          received_hello.push(byte)
+        }
+      }
+      match observer.push(data[:]) {
+        Found(value) => fingerprint = Some(value)
+        Rejected(_) =>
+          if hello_path is Some(_) {
+            abort("test ClientHello rejected")
+          }
+        NeedMore => ()
       }
     }
     // The TLS stack gets exactly the original bytes regardless of observer state.
@@ -60,6 +75,13 @@ async fn demo(
       if fingerprint is Some(f) {
         println("ja3=\{f.ja3}")
         println("ja4=\{f.ja4}")
+        if hello_path is Some(path) {
+          @fs.write_file(path, Bytes::from_array(received_hello[:]))
+          println("ja3_raw=\{f.ja3_raw}")
+          println("ja4_raw=\{f.ja4_raw}")
+          println("tls_version=\{conn.version().unwrap().code()}")
+          println("alpn=\{conn.alpn().unwrap_or("")}")
+        }
       }
       return
     }
@@ -69,9 +91,11 @@ async fn demo(
 
 ///|
 async fn main {
-  guard @env.args() is [_, cert, key, port, mode] else {
-    abort("usage: demo CERT KEY PORT_FILE on|off")
+  let (cert, key, port, watch, hello_path) = match @env.args() {
+    [_, cert, key, port, "off"] => (cert, key, port, false, None)
+    [_, cert, key, port, "on"] => (cert, key, port, true, None)
+    [_, cert, key, port, "record", path] => (cert, key, port, true, Some(path))
+    _ => abort("usage: demo CERT KEY PORT_FILE on|off|record [HELLO_FILE]")
   }
-  guard mode == "on" || mode == "off" else { abort("mode must be on or off") }
-  @async.with_timeout(10000, () => demo(cert, key, port, mode == "on"))
+  @async.with_timeout(15000, () => demo(cert, key, port, watch, hello_path))
 }
