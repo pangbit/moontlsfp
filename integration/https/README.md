@@ -1,23 +1,31 @@
 # Loopback HTTPS integration
 
-Run `python3 tools/check_https.py` from a checkout with OpenSSL, curl and
-MoonBit on macOS or Linux. To reuse a candidate from the checkout or a
-clean extraction of that ZIP, run the following from the module root.
+Run from the module root with MoonBit, Python 3.9+, a C compiler, OpenSSL
+and curl. Each invocation creates a local test certificate and builds the
+[standalone server](main.mbt) against the local library. The default
+uses TLS 1.2. With a TLS 1.3 capable curl, add `--tls 1.3` or `--tls both`.
 
 ```sh
-python3 tools/check_https.py --archive /path/to/pangbit-moontlsfp-0.1.0.zip
+python3 tools/demo.py https
 ```
 
-The script builds this separate consumer and the library from the same ZIP.
-It creates a short-lived test certificate in a temporary directory. curl
-checks the certificate and connects only to IPv4 loopback. The default
-checks both TLS 1.2 and 1.3. If curl lacks TLS 1.3 support, append
-`--curl-tls12-only` for a TLS 1.2 check. Use OpenSSL 3 in PATH if your
-system OpenSSL lacks the required certificate options.
+Append `--archive /path/to/pangbit-moontlsfp-0.1.0.zip` to run an exact
+candidate. The server binds to an ephemeral port on IPv4 loopback. curl
+checks the certificate using `--cacert`. Use OpenSSL 3 in PATH if your
+system OpenSSL lacks `req -addext`. Nothing is installed into a trust store.
 
-The server gives both the stream observer and stock moontls the same input.
-Observation does not control the connection. The sample handles exactly one
-request and has a timeout; do not deploy it as an HTTP server.
+The launcher starts one server per request. The first request supplies a
+baseline. On the second, the server reads at most 17 bytes at a time.
+While the observer needs data, `observer.push(data[:])` sees each chunk.
+Every chunk also goes to `conn.receive(data[:])`, including the chunk that
+completed the ClientHello. The server flushes pending TLS output and reads
+the decrypted HTTP request through stock moontls. A rejected observation
+stops only the observer.
+
+Both requests must return HTTP 200 and the body `fingerprint` followed
+by a newline. The launcher prints the response summary and the observed
+`ja3` and `ja4` once per TLS version. This one-request sample has a timeout
+and is intended for local use only.
 
 ## Compare real ClientHello messages
 

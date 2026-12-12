@@ -25,17 +25,21 @@ are outside this project.
 
 `python3 tools/check_package.py` builds a local ZIP and checks the exact
 file list and contents against the checkout. A temporary consumer imports
-the library and the public moontls message package, runs the basic example
-and checks both fingerprints. To reuse an existing candidate, pass
+the library and the public moontls message and extension packages. It runs
+the same black-box tests as the library. The synthetic Hello with a TLS 1.3
+suite and no supported_versions extension is a regression test for the
+legacy version fallback. The HTTPS example uses curl's actual ClientHello.
+To reuse an existing candidate, pass
 [`--archive` to the checks](../README.md#verify-a-candidate-zip).
 Each consumer uses a temporary MoonBit workspace and the sources in that
 ZIP. Dependencies such as moontls and MoonCap still need to be available.
 
 The CI workflow targets Ubuntu 24.04 and macOS 15 with MoonBit
 `1.0.0-rc2+ca74ebe6d`. Both jobs check formatting, native compilation,
-debug and release tests, the basic example and the committed interfaces.
-They run the standalone consumer and [MoonCap](../integration/pcap/README.md)
-checks against one ZIP per job. Linux also checks the same ZIP with
+debug and release tests and the committed interfaces. They run the
+standalone consumer, compare two independently generated synthetic PCAPs
+byte for byte, then run the [MoonCap example](../integration/pcap/README.md)
+and rejection tests against one ZIP per job. Linux also checks the same ZIP with
 [loopback HTTPS](../integration/https/README.md), comparing certificate-verified
 responses with observation on and off for TLS 1.2 and 1.3.
 The optional client and TShark comparisons run separately.

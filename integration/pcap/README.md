@@ -1,24 +1,60 @@
-# MoonCap integration
+# Read a PCAP with MoonCap
 
-Run `python3 tools/check_pcap.py` from a checkout to build a local ZIP.
-To use an existing ZIP, run the following from the checkout or a clean
-extraction of the same ZIP.
+From the module root, run the [MoonBit reader](main.mbt) with a temporary
+fixture, or generate a named file for repeated use.
 
 ```sh
-python3 tools/check_pcap.py --archive /path/to/pangbit-moontlsfp-0.1.0.zip
+python3 tools/demo.py pcap
+sample_dir="$(mktemp -d)"
+python3 tools/demo.py fixture "$sample_dir/hello.pcap"
+python3 tools/demo.py pcap "$sample_dir/hello.pcap" --raw
 ```
 
-This standalone native consumer uses MoonCap 0.1.0 to read a synthetic
-classic PCAP and supply ordered TCP bytes to the packaged library. The
-three checks print `valid passed`, `gap passed` and `conflict passed`.
+The `fixture` command needs only Python 3.9+. It creates a new file with
+documentation addresses, a SYN and a fixed TLS 1.2 ClientHello split
+across out-of-order TCP segments. The first segment is repeated. The
+fixture uses suite `0x009c`, a 32-byte zero random field and no extensions.
+It contains no user traffic. Checksums are placeholders for offline parsing.
 
-The demonstration accepts one client-direction TCP flow to port 443, with
-its SYN present and no wrapping sequence numbers or IP fragmentation.
-It does not reconstruct arbitrary captures. The synthetic fixtures avoid
-user traffic; a gap or a conflicting retransmission is not fingerprinted.
+The reader prints JA3 and JA4. `--raw` adds the canonical inputs. Omit it
+when only the hashes are needed. Add `--archive /path/to/pangbit-moontlsfp-0.1.0.zip`
+to read the file with the exact packaged example.
 
-`--raw FILE` on the demo executable also prints the two canonical
-inputs. Append `--tshark /path/to/tshark` to compare all four fields for
-seven synthetic captures with TShark 4.6.9. The legacy 4.2.2 comparison
-covers five captures and checks the [known empty-extension hash
-difference](../../docs/compatibility.md#pinned-tshark-comparison).
+## Input contract
+
+Use a classic PCAP like the Ethernet/IPv4 fixture above. The example reads
+one client-to-server TCP flow to port 443, starting with its SYN. Sequence
+numbers must not wrap. IP fragmentation and PCAPNG are outside this example.
+MoonCap 0.1.0 reassembles at most 262144 bytes. Only consecutive bytes from
+the start of that flow reach `ClientHelloStream`. A gap before the complete
+first ClientHello, conflicting retransmissions or a truncated handshake
+produce a nonzero exit with no fingerprint. No network interface is opened.
+
+## Run the MoonBit program directly
+
+From a checkout, create an isolated workspace with the local candidate
+and a separate copy of the consumer. The final command passes the PCAP
+path directly to the executable.
+
+```sh
+moon package
+archive="$PWD/_build/publish/pangbit-moontlsfp-0.1.0.zip"
+work="$(mktemp -d)"
+python3 -m zipfile -e "$archive" "$work/sdk"
+python3 tools/demo.py fixture "$work/hello.pcap"
+cd "$work"
+cp -R sdk/integration/pcap consumer
+moon work init consumer sdk
+cd consumer
+moon run . --target native -- --raw "$work/hello.pcap"
+```
+
+The native program writes four unlabelled lines in raw JA3, JA3, raw JA4,
+JA4 order. The Python launcher labels those lines for display.
+
+## Regression checks
+
+Run `python3 tools/check_pcap.py` from the checkout to test valid, missing
+and conflicting segments. Append `--tshark /path/to/tshark` for the separate
+seven-case TShark 4.6.9 comparison. The legacy 4.2.2 comparison covers five
+cases and checks the [known empty-extension hash difference](../../docs/compatibility.md#pinned-tshark-comparison).
