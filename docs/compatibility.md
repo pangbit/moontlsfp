@@ -41,3 +41,16 @@ Acceptance evidence to collect before release:
    fingerprint may be emitted from truncated input.
 5. Install the exact packaged candidate in a fresh consumer. GitHub CI,
    registry publication and external acceptance are separate milestones.
+
+## Pinned TShark comparison
+
+`python3 tools/check_pcap.py --tshark /path/to/tshark` opts into an
+offline comparison with TShark 4.2.2. It runs on five generated captures
+and compares both fingerprint strings and both hashes. The bare TLS 1.2
+case differs only in the JA4 extension hash: 4.2.2 hashes the empty input,
+whereas the FoxIO definition uses twelve zeros. Wireshark documents this
+as [issue 20066](https://gitlab.com/wireshark/wireshark/-/issues/20066),
+fixed in [4.2.9](https://www.wireshark.org/docs/relnotes/wireshark-4.2.9).
+The script checks the exact two outputs for that case, not a general
+exception for mismatches. The remaining four cases compare exactly.
+A fixed-version comparison and broader corpus still need to be run.

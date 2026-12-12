@@ -1,5 +1,6 @@
 """Generate synthetic captures and run the packaged MoonCap consumer."""
 
+import argparse
 from pathlib import Path
 import re
 import shutil
@@ -29,11 +30,23 @@ def frame(seq, payload, flags=0x18):
     return ethernet + ip + tcp + payload
 
 
-def write_capture(path, mode):
-    body = bytes.fromhex("0303") + bytes(32) + bytes.fromhex("000002130101000000")
-    hello = len(body).to_bytes(4, "big")
-    handshake = b"\x01" + hello[1:] + body
-    record = b"\x16\x03\x01" + len(handshake).to_bytes(2, "big") + handshake
+def tls_record(suites, extensions):
+    suite_bytes = b"".join(struct.pack(">H", code) for code in suites)
+    ext_bytes = b"".join(
+        struct.pack(">HH", code, len(value)) + value for code, value in extensions
+    )
+    body = (
+        b"\x03\x03" + bytes(32) + b"\x00"
+        + struct.pack(">H", len(suite_bytes)) + suite_bytes + b"\x01\x00"
+        + struct.pack(">H", len(ext_bytes)) + ext_bytes
+    )
+    handshake = b"\x01" + len(body).to_bytes(3, "big") + body
+    return b"\x16\x03\x01" + len(handshake).to_bytes(2, "big") + handshake
+
+
+def write_capture(path, mode, record=None):
+    if record is None:
+        record = tls_record([0x1301], [])
     split = 17
     first = record[:split]
     after = record[split:]
@@ -49,7 +62,57 @@ def write_capture(path, mode):
             out.write(packet)
 
 
+def compare_with_tshark(app, tshark, workspace):
+    version = run([tshark, "--version"], capture_output=True, text=True).stdout.splitlines()[0]
+    if not re.search(r"\b4\.2\.2\b", version):
+        raise SystemExit(f"this recorded comparison expects TShark 4.2.2, got {version}")
+    host = b"example.invalid"
+    sni = struct.pack(">HBH", len(host) + 3, 0, len(host)) + host
+    extension_set = [
+        (0, sni),
+        (10, bytes.fromhex("0004001d0017")),
+        (11, bytes.fromhex("0100")),
+        (13, bytes.fromhex("0006040308040401")),
+        (16, bytes.fromhex("000302") + b"h2"),
+        (43, bytes.fromhex("0403040303")),
+    ]
+    cases = [
+        ("bare-tls12", tls_record([0x1301], [])),
+        ("tls13", tls_record([0x1301, 0x1302], extension_set)),
+        ("reordered", tls_record([0x1302, 0x1301], list(reversed(extension_set)))),
+        ("grease", tls_record([0x2A2A, 0x1301, 0x1302], [(0x0A0A, b"")] + extension_set)),
+        ("no-sni", tls_record([0x1301, 0x1302], extension_set[1:])),
+    ]
+    for name, record in cases:
+        path = workspace / f"ref-{name}.pcap"
+        write_capture(path, "valid", record)
+        actual = run([app, "--raw", path], capture_output=True, text=True).stdout.splitlines()
+        oracle = run(
+            [
+                tshark, "-n", "-r", path, "-d", "tcp.port==443,tls",
+                "-o", "tcp.reassemble_out_of_order:TRUE", "-Y", "tls.handshake.type==1",
+                "-T", "fields", "-e", "tls.handshake.ja3_full", "-e", "tls.handshake.ja3",
+                "-e", "tls.handshake.ja4_r", "-e", "tls.handshake.ja4",
+            ],
+            capture_output=True, text=True,
+        ).stdout.splitlines()
+        assert len(oracle) == 1, (name, oracle)
+        observed = oracle[0].split("\t")
+        if name == "bare-tls12":
+            # Wireshark issue 20066, fixed in 4.2.9. Compare the other fields
+            # exactly, and assert the dependency's legacy discrepancy explicitly.
+            assert actual[:3] == observed[:3], (name, actual, observed)
+            assert observed[3] == "t12i010000_0f2cb44170f4_e3b0c44298fc", observed
+            assert actual[3] == EXPECTED[1], actual
+            print("bare-tls12: three exact fields; known TShark 4.2.2 empty-extension hash difference.")
+        else:
+            assert actual == observed, (name, actual, observed)
+            print(f"{name}: JA3 and JA4 raw values and hashes all match.")
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tshark", help="optional executable for the pinned 4.2.2 comparison")
+    args = parser.parse_args()
     manifest = (ROOT / "moon.mod").read_text()
     version = re.search(r'^version = "([^"]+)"$', manifest, re.M).group(1)
     run(["moon", "package"], cwd=ROOT)
@@ -76,6 +139,8 @@ def main():
             else:
                 assert result.returncode != 0 and not output, result
             print(f"MoonCap consumer: {mode} passed.")
+        if args.tshark:
+            compare_with_tshark(app, args.tshark, workspace)
 
 
 if __name__ == "__main__":

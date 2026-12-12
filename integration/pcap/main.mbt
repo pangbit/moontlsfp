@@ -62,11 +62,21 @@ fn observe(bytes : BytesView) -> @fp.Fingerprints? {
 
 ///|
 async fn main {
-  guard @env.args() is [_, path] else { abort("usage: pcap FILE") }
+  let (path, raw) = match @env.args() {
+    [_, file] => (file, false)
+    [_, "--raw", file] => (file, true)
+    _ => abort("usage: pcap [--raw] FILE")
+  }
   let bytes = @fs.read_file(path).binary()
   guard observe(bytes[:]) is Some(value) else {
     abort("no complete, unambiguous ClientHello in this capture")
   }
+  if raw {
+    println(value.ja3_raw)
+  }
   println(value.ja3)
+  if raw {
+    println(value.ja4_raw)
+  }
   println(value.ja4)
 }
