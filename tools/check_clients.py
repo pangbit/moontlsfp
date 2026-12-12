@@ -12,7 +12,7 @@ import time
 
 from check_https import issue_certificate
 from check_package import add_archive_option, build_example, extract_candidate, run
-from check_pcap import tshark_values, write_capture
+from check_pcap import check_tshark, tshark_values, write_capture
 
 
 GO_SOURCE = r"""
@@ -113,10 +113,7 @@ def main():
     parser.add_argument("--output", type=Path, help="optional new directory for test-only reconstructed PCAPs")
     args = parser.parse_args()
     if args.tshark:
-        v = run([args.tshark, "--version"], capture_output=True, text=True).stdout.splitlines()[0]
-        if not re.search(r"\b4\.6\.9\b", v):
-            raise SystemExit(f"expected TShark 4.6.9, got {v}")
-        print(v)
+        check_tshark(args.tshark)
     with tempfile.TemporaryDirectory(prefix="moontlsfp-clients-") as tmp:
         ws = Path(tmp)
         extract_candidate(ws / "sdk", args.archive)

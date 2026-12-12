@@ -89,25 +89,56 @@ used an offline replay of the same test handshakes. All 32 field comparisons
 matched across the live observer, MoonCap and TShark. The replay files
 contained reconstructed test traffic and are excluded from the package.
 
-These checks cover locally generated inputs. The independent capture
-corpus remains an open release gate. A GitHub Actions run, a fresh install
-from Mooncakes after publication and external acceptance are separate
-milestones.
+The independent checks below complement these locally generated inputs.
+A GitHub Actions run, a fresh install from Mooncakes after publication
+and external acceptance are separate milestones.
 
 ## Pinned TShark comparison
 
 `python3 tools/check_pcap.py --tshark /path/to/tshark` opts into an
-offline comparison of both raw fingerprints and both hashes. TShark 4.6.9
-is the primary reference: all four fields matched on each of seven synthetic
+offline comparison of both raw fingerprints and both hashes. Both check
+scripts require TShark 4.6.9 when a reference executable is supplied.
+All four fields matched on each of seven synthetic
 captures on macOS, including an ALPN identifier starting with a space and a
 GREASE signature ID. The comparison also checks that the remaining signature
 IDs are in wire order.
 
-TShark 4.2.2 is retained for the original five captures. In the bare TLS 1.2
-case, 4.2.2 differs only in the JA4 extension hash: it hashes the empty input,
-whereas the FoxIO definition uses twelve zeros. Wireshark documents this
-as [issue 20066](https://gitlab.com/wireshark/wireshark/-/issues/20066),
-fixed in [4.2.9](https://www.wireshark.org/docs/relnotes/wireshark-4.2.9).
-The script checks the exact two outputs for that case, not a general
-exception for mismatches. The remaining four cases compare exactly.
-These captures do not represent a broad set of real client implementations.
+## Independent capture corpus
+
+The optional offline check uses four [FoxIO captures](https://github.com/FoxIO-LLC/ja4/tree/93219487700bbdb8fb8baea2c328fd8572a0e976/pcap)
+and four [Wireshark test captures](https://github.com/wireshark/wireshark/tree/2d548b197c7582332f143c15259e1650aff7cc26/test/captures).
+Only filenames, SHA-256 digests and expected stream counts are stored in
+the project. The captures stay outside the repository and release ZIP.
+
+Run from a trusted checkout. Only the two curl commands fetch captures.
+The optional `--archive` argument also works with `--corpus`.
+
+```sh
+corpus="$(mktemp -d)"
+curl -q -fsSL -o "$corpus/#1" 'https://raw.githubusercontent.com/FoxIO-LLC/ja4/93219487700bbdb8fb8baea2c328fd8572a0e976/pcap/{browsers-x509.pcapng,tls-alpn-h2.pcap,tls-handshake.pcapng,tls12.pcap}'
+curl -q -fsSL -o "$corpus/#1" 'https://raw.githubusercontent.com/wireshark/wireshark/2d548b197c7582332f143c15259e1650aff7cc26/test/captures/{tls12-aes128ccm.pcap,tls12-aes256gcm.pcap,tls12-chacha20poly1305.pcap,tls13-rfc8446.pcap}'
+python3 tools/check_pcap.py --tshark /path/to/tshark --corpus "$corpus"
+```
+
+TShark reads each original file after the script verifies its digest.
+The check compares the first ClientHello on each TCP stream with the
+packaged MoonCap reader. Repeated ClientHello messages on the same stream
+are excluded. A missing file, a changed digest, a different stream count
+or any field mismatch fails the check.
+
+| Input | Streams | Input to MoonCap |
+| --- | ---: | --- |
+| FoxIO `browsers-x509.pcapng` | 3 | Original Ethernet frames from the SYN through the first ClientHello, one stream per classic PCAP |
+| Other FoxIO files | 61 | Original TLS records in synthetic TCP flows |
+| Wireshark test files | 11 | Original TLS records in synthetic TCP flows |
+
+Some sources lack the initial SYN or use a different link layer. The 72
+reconstructed cases each carry a single complete first TLS record and
+exercise out-of-order delivery and duplicate segments. The three original
+frame prefixes exclude later traffic. For example, stream 2 in the browser
+capture has a later keepalive probe that triggers the reader's strict
+overlap check if the full connection is supplied.
+
+On macOS with TShark 4.6.9, all 300 field comparisons across 75 streams
+matched, with 17 distinct JA4 values. These counts describe recorded
+handshakes. They do not establish how many different applications were used.

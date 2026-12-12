@@ -66,5 +66,5 @@ Run `python3 tools/check_pcap.py` from the checkout to test valid input,
 mixed directions, sequence wrap at the SYN, a SYN-ACK without a client SYN,
 gaps, conflicting retransmissions, truncation and mixed IP fragments.
 Append `--tshark /path/to/tshark` for the separate
-seven-case TShark 4.6.9 comparison. The legacy 4.2.2 comparison covers five
-cases and checks the [known empty-extension hash difference](../../docs/compatibility.md#pinned-tshark-comparison).
+seven-case TShark 4.6.9 comparison. Add `--corpus DIR` to also check
+[the pinned external captures](../../docs/compatibility.md#independent-capture-corpus).
