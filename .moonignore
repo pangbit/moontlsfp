@@ -1,4 +1,4 @@
-# Only ship the reviewed source, examples, checks, and documentation.
+# Only ship the reviewed library source, tests, and documentation.
 *
 !/moon.mod
 !/moon.pkg
@@ -12,20 +12,3 @@
 !/CONTRIBUTING.md
 !/docs/
 !/docs/compatibility.md
-!/integration/
-!/integration/https/
-!/integration/pcap/
-!/integration/https/main.mbt
-!/integration/https/moon.mod
-!/integration/https/moon.pkg
-!/integration/https/README.md
-!/integration/pcap/main.mbt
-!/integration/pcap/moon.mod
-!/integration/pcap/moon.pkg
-!/integration/pcap/README.md
-!/tools/
-!/tools/demo.py
-!/tools/check_clients.py
-!/tools/check_https.py
-!/tools/check_package.py
-!/tools/check_pcap.py

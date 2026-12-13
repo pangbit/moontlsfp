@@ -2,50 +2,169 @@
 
 [简体中文](README.zh-CN.md)
 
-Compute JA3 and JA4 from a visible TLS-over-TCP ClientHello in MoonBit.
-The library returns the fingerprints and their canonical inputs. The caller
-owns the connection and decides what to log.
+Compute JA3 and JA4 for the first visible TLS ClientHello on a TCP connection.
+`pangbit/moontlsfp` runs on **native**, **wasm-gc** and **js**. It performs
+no I/O. You supply the bytes or a parsed ClientHello and get `ja3`, `ja4`
+and their canonical inputs, `ja3_raw` and `ja4_raw`.
 
-## 1. Observe a live HTTPS request with stock moontls
+## Install
 
-Run from the module root on macOS or Linux with MoonBit
-`1.0.0-rc2+ca74ebe6d`, a C compiler, Python 3.9+, curl and OpenSSL with
-`req -addext`. MoonBit needs the declared dependencies in its cache or
-available from Mooncakes. The examples use the local library.
+```sh
+moon add pangbit/moontlsfp
+```
+
+For a byte stream or a complete ClientHello body, add this import to `moon.pkg`.
+
+```moonbit
+import {
+  "pangbit/moontlsfp" @fp,
+}
+```
+
+To use all three snippets together, run `moon add moonbitstack/moontls@0.10.1`
+if your module doesn't already depend on moontls. Use the following imports
+in a native package. Keep only the imports your code uses. The socket
+examples use `@socket`, the handshake uses `@tls` and the typed input uses `@msg`.
+
+```moonbit
+import {
+  "pangbit/moontlsfp" @fp,
+  "moonbitlang/core/async/socket",
+  "moonbitstack/moontls/tls",
+  "moonbitstack/moontls/msg",
+}
+```
+
+## Observe a handshake without changing TLS traffic
+
+Pass a connected TCP socket and a fresh moontls server connection. Use one
+observer per connection, starting at the first client byte. Feed each byte
+once, in order, including the TLS record headers.
+
+```moonbit
+///|
+pub async fn observe_handshake(
+  sock : @socket.Tcp,
+  conn : @tls.Conn,
+) -> @fp.Observation {
+  let observer = @fp.ClientHelloStream::new()
+  let mut result = @fp.NeedMore
+  while !conn.is_connected() {
+    guard sock.read() is Some(data) else { return observer.finish() }
+    if result is NeedMore {
+      result = observer.push(data[:])
+      if result is Found(f) {
+        println("ja3=\{f.ja3} ja4=\{f.ja4}")
+      }
+    }
+    conn.receive(data[:])
+    let reply = conn.take()
+    if !reply.is_empty() {
+      sock.write(reply[:])
+    }
+  }
+  result
+}
+```
+
+`Found` and `Rejected` stop observation. Every read still reaches
+`conn.receive` unchanged. At EOF, `finish()` returns `Rejected(Truncated)`
+if more bytes were needed and preserves any earlier result. Check
+`conn.is_connected()` separately before exchanging application data.
+
+## Block a JA4 before ServerHello
+
+Call `allow_client` before creating the TLS server connection. Each peek
+includes the previous bytes, so only the suffix starting at `seen` is new.
+This example closes TCP on a denylist match or a rejected observation.
+
+```moonbit
+///|
+pub async fn allow_client(sock : @socket.Tcp, denied : Set[String]) -> Bool {
+  let observer = @fp.ClientHelloStream::new()
+  let mut seen = 0
+  for ;; {
+    let pending = sock.peek_at_least(seen + 1)
+    match observer.push(pending[seen:]) {
+      NeedMore => seen = pending.length()
+      Found(f) if !denied.contains(f.ja4) => return true
+      Found(_) | Rejected(_) => {
+        sock.close()
+        return false
+      }
+    }
+  }
+}
+```
+
+On `true`, start the normal handshake on the same socket. Its first read
+still starts at byte zero. On `false`, stop processing. The caller handles
+I/O errors, including early EOF, and sets the handshake timeout. Different
+clients can share a JA4, so a match alone cannot establish identity.
+
+## Use a parsed Hello or a complete body
+
+Pass a `moonbitstack/moontls/msg.Hello` directly, or pass the complete
+ClientHello body **without** the TLS record and handshake headers.
+These helpers select JA4 from the returned fingerprints.
+
+```moonbit
+///|
+pub fn ja4_from_hello(hello : @msg.Hello) -> String raise @fp.FingerprintError {
+  @fp.fingerprint(hello).ja4
+}
+
+///|
+pub fn ja4_from_body(body : BytesView) -> String? raise @fp.FingerprintError {
+  @fp.scan_client_hello_body(body).map(f => f.ja4)
+}
+```
+
+A body that moontls cannot decode returns `None`. Both entry points can
+raise `FingerprintError` for invalid fields. See the [public interface](pkg.generated.mbti)
+and [validation rules](docs/compatibility.md#input-validation).
+
+## Run the repository examples
+
+**Run all commands below from a [Git checkout](https://github.com/pangbit/moontlsfp).**
+The Mooncakes ZIP omits `examples/`, `integration/` and `tools/`. Use MoonBit
+`1.0.0-rc2+ca74ebe6d`, a C compiler and access to the dependencies through
+the local cache or Mooncakes.
+
+```sh
+cd examples
+moon run basic
+moon run stream
+moon test --target native --deny-warn
+cd ..
+```
+
+The [loopback helper](https://github.com/pangbit/moontlsfp/blob/main/examples/internal/loopback/loopback.mbt)
+creates a temporary certificate and connects a real client to `127.0.0.1`.
+[basic](https://github.com/pangbit/moontlsfp/blob/main/examples/basic/main.mbt) prints both fingerprints and their
+inputs. [stream](https://github.com/pangbit/moontlsfp/blob/main/examples/stream/main.mbt) blocks the same JA4
+before ServerHello, then completes a handshake with a different ALPN offer.
+The [policy test](https://github.com/pangbit/moontlsfp/blob/main/examples/stream/policy_wbtest.mbt) also verifies
+the first client succeeds with an empty denylist.
+
+## Try HTTPS and offline PCAP
+
+The [demo launcher](https://github.com/pangbit/moontlsfp/blob/main/tools/demo.py) needs Python 3.9+.
+For HTTPS, install curl and OpenSSL with `req -addext` support.
 
 ```sh
 python3 tools/demo.py https
+python3 tools/demo.py pcap --raw
 ```
 
-The [MoonBit server](integration/https/main.mbt) listens on `127.0.0.1`.
-curl verifies a temporary certificate and makes two requests, first with
-observation off and then on. Look for this line followed by one `ja3=` and
-one `ja4=` line. The values depend on your curl build.
+The [HTTPS demo](https://github.com/pangbit/moontlsfp/blob/main/integration/https/README.md) checks that curl
+verifies the temporary loopback certificate and receives HTTP 200 with the
+same body (`fingerprint`) with observation off and on. The default is TLS 1.2.
+Add `--tls both` if curl also supports TLS 1.3.
 
-```text
-TLS 1.2  HTTP 200  body=fingerprint  observer=off,on
-```
-
-Both responses must have status 200 and identical bodies. The observed
-connection uses small reads so the ClientHello arrives in pieces. Create
-one `let observer = @fp.ClientHelloStream::new()` per connection and initialize
-`let mut observation = @fp.NeedMore`. The essential lines in the read loop are
-
-```moonbit
-if observation is NeedMore {
-  observation = observer.push(data[:])
-}
-conn.receive(data[:])
-```
-
-The same bytes always reach the TLS stack. `Found(f)` provides `f.ja3` and
-`f.ja4`. Both `Found` and `Rejected` stop observation while TLS continues.
-For TLS 1.3 capable curl builds, append `--tls both` to test both versions.
-See the [HTTPS walkthrough](integration/https/README.md).
-
-## 2. Read a synthetic PCAP with MoonCap
-
-Generate a repeatable file and pass its path to the [MoonBit reader](integration/pcap/main.mbt).
+The [MoonCap demo](https://github.com/pangbit/moontlsfp/blob/main/integration/pcap/README.md) reads a temporary
+synthetic PCAP with out-of-order and duplicate TCP segments. To keep and
+replay the same sample, give it a new path.
 
 ```sh
 sample_dir="$(mktemp -d)"
@@ -53,9 +172,7 @@ python3 tools/demo.py fixture "$sample_dir/hello.pcap"
 python3 tools/demo.py pcap "$sample_dir/hello.pcap" --raw
 ```
 
-The generator writes a fixed TLS 1.2 ClientHello with out-of-order and
-duplicate TCP segments. It never opens a capture device or overwrites a
-file. The last four lines should be
+Both PCAP commands produce the same four fields.
 
 ```text
 ja3_raw=771,156,,,
@@ -64,18 +181,11 @@ ja4_raw=t12i010000_009c_
 ja4=t12i010000_dc2b145ead28_000000000000
 ```
 
-Run `python3 tools/demo.py pcap` for a temporary sample, or pass a compatible
-classic PCAP path. The example expects one client TCP flow to port 443
-with a SYN, no sequence wrap and a complete first ClientHello. It ignores
-unrelated IP fragments. Gaps before completion, conflicting retransmissions
-and fragments that could belong to the selected flow yield no fingerprint.
-See [MoonCap input and direct invocation](integration/pcap/README.md).
-
 ## Verify a candidate ZIP
 
-Run these commands in a trusted checkout of the intended revision.
-For an existing candidate, set
-`archive` to its absolute path and start with `python3 tools/check_package.py`.
+Use a trusted checkout of the candidate revision and Node.js 24 for JS
+tests. If you already have the ZIP, skip `moon package` and set `archive`
+to its absolute path.
 
 ```sh
 moon package
@@ -83,19 +193,13 @@ archive="$PWD/_build/publish/pangbit-moontlsfp-0.1.0.zip"
 python3 tools/check_package.py --archive "$archive"
 python3 tools/demo.py https --archive "$archive"
 python3 tools/demo.py pcap --raw --archive "$archive"
+python3 tools/check_pcap.py --archive "$archive"
 ```
 
-Each command with `--archive` compares the file list and bytes with the
-checkout and builds from the verified ZIP in a temporary workspace.
-`check_package.py` runs the public API tests in a separate consumer.
-
-## Other inputs and scope
-
-For a parsed `moonbitstack/moontls/msg.Hello`, call `fingerprint`. For a
-complete handshake body, call `scan_client_hello_body` with the record and
-handshake headers removed. See the [public interface](pkg.generated.mbti)
-and [compatibility evidence](docs/compatibility.md). The library does not
-capture traffic, decrypt data, identify clients or implement server
-fingerprints, QUIC, DTLS or WAF integration.
+Each `--archive` command checks all 11 files byte for byte against the
+checkout. The [package check](https://github.com/pangbit/moontlsfp/blob/main/tools/check_package.py) runs the
+public API tests in a separate consumer on native, wasm-gc and js, then
+tests and runs the checkout's native examples against the extracted library.
+See [compatibility and verification](docs/compatibility.md) for coverage and limits.
 
 Licensed under [Apache-2.0](LICENSE).

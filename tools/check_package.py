@@ -1,4 +1,4 @@
-"""Build a standalone consumer from the locally generated Mooncakes ZIP."""
+"""Test the Mooncakes ZIP with an independent consumer and the checkout's examples."""
 
 import argparse
 from pathlib import Path
@@ -15,13 +15,8 @@ RELEASE_FILES = {
     "moontlsfp.mbt", "stream.mbt", "moontlsfp_test.mbt",
     "LICENSE", "README.md", "README.zh-CN.md", "CONTRIBUTING.md",
     "docs/compatibility.md",
-    "tools/demo.py",
-    "tools/check_package.py", "tools/check_https.py", "tools/check_pcap.py", "tools/check_clients.py",
-} | {
-    f"integration/{example}/{name}"
-    for example in ("https", "pcap")
-    for name in ("README.md", "moon.mod", "moon.pkg", "main.mbt")
 }
+IGNORE_LOCAL = shutil.ignore_patterns("_build", ".mooncakes", "moon.work")
 
 
 def run(args, **kwargs):
@@ -34,17 +29,9 @@ def add_archive_option(parser):
 
 def extract_candidate(sdk, archive):
     if archive is None:
-        source = ROOT
-        if not (ROOT / ".moonignore").is_file():
-            # Unpacked ZIPs omit .moonignore. Keep the user's generated PCAP
-            # and any other local files out of the temporary rebuild.
-            source = sdk.parent / "source"
-            for name in RELEASE_FILES:
-                (source / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / name, source / name)
         version = re.search(r'^version = "([^"]+)"$', (ROOT / "moon.mod").read_text(), re.M).group(1)
-        run(["moon", "package"], cwd=source)
-        archive = source / "_build" / "publish" / f"pangbit-moontlsfp-{version}.zip"
+        run(["moon", "package"], cwd=ROOT)
+        archive = ROOT / "_build" / "publish" / f"pangbit-moontlsfp-{version}.zip"
     with zipfile.ZipFile(archive) as package:
         names = package.namelist()
         if len(set(names)) != len(names):
@@ -70,12 +57,12 @@ def build_example(root, name):
     parent = root / (name + "-work")
     parent.mkdir()
     consumer = parent / "consumer"
-    shutil.copytree(root / "sdk" / "integration" / name, consumer)
+    shutil.copytree(ROOT / "integration" / name, consumer, ignore=IGNORE_LOCAL)
     run(["moon", "work", "init", "consumer", "../sdk"], cwd=parent)
     run(["moon", "build", "--target", "native", "--deny-warn"], cwd=consumer)
     app = next(parent.glob(f"**/native/debug/build/**/moontlsfp-{name}.exe"), None)
     if app is None:
-        raise RuntimeError(f"packaged {name} executable not found")
+        raise RuntimeError(f"{name} executable not found")
     return app
 
 
@@ -105,8 +92,17 @@ def main():
             encoding="utf-8",
         )
         shutil.copyfile(sdk / "moontlsfp_test.mbt", consumer / "public_test.mbt")
-        run(["moon", "work", "init", "consumer", "sdk"], cwd=workspace)
-        run(["moon", "test", ".", "--target", "native", "--deny-warn"], cwd=consumer)
+        run(["moon", "work", "init", ".", "../sdk"], cwd=consumer)
+        for target in ("native", "wasm-gc", "js"):
+            print(f"Testing standalone consumer on {target}.", flush=True)
+            run(["moon", "test", ".", "--target", target, "--deny-warn"], cwd=consumer)
+
+        examples = workspace / "examples"
+        shutil.copytree(ROOT / "examples", examples, ignore=IGNORE_LOCAL)
+        run(["moon", "work", "init", ".", "../sdk"], cwd=examples)
+        run(["moon", "test", "--target", "native", "--deny-warn"], cwd=examples)
+        run(["moon", "run", "basic"], cwd=examples)
+        run(["moon", "run", "stream"], cwd=examples)
 
 
 if __name__ == "__main__":

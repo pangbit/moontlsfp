@@ -1,4 +1,4 @@
-"""Compare real clients against the standalone, packaged integration examples."""
+"""Compare real clients using integration examples built against the same library ZIP."""
 
 import argparse
 import base64

@@ -1,4 +1,4 @@
-"""Generate synthetic captures and run the packaged MoonCap consumer."""
+"""Test the MoonCap consumer against the packaged library with synthetic captures."""
 
 import argparse
 import hashlib

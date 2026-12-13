@@ -54,31 +54,47 @@ incomplete stream from a pending read.
 
 ## Package and CI checks
 
-`python3 tools/check_package.py` builds a local ZIP and checks the exact
-file list and contents against the checkout. A temporary consumer imports
-the library and the public moontls message and extension packages. It runs
-the same black-box tests as the library. The synthetic Hello with a TLS 1.3
-suite and no supported_versions extension is a regression test for the
-legacy version fallback. The HTTPS example uses curl's actual ClientHello.
-To reuse an existing candidate, pass
-[`--archive` to the checks](../README.md#verify-a-candidate-zip).
-Each consumer uses a temporary MoonBit workspace and the sources in that
-ZIP. Dependencies such as moontls and MoonCap still need to be available.
+Run the tools from a trusted Git checkout. The Mooncakes ZIP contains
+11 files, covering the module and package manifests, library sources,
+black-box tests, generated interface, license and documentation.
+`examples/`, `integration/` and `tools/` stay in the repository.
 
-The CI workflow targets Ubuntu 24.04 and macOS 15 with MoonBit
-`1.0.0-rc2+ca74ebe6d`. Both jobs check formatting, native compilation,
-debug and release tests and the committed interfaces. They run the
-standalone consumer, compare two independently generated synthetic PCAPs
-byte for byte, then run the [MoonCap example](../integration/pcap/README.md)
-and rejection tests against one ZIP per job. Linux also checks the same ZIP with
-[loopback HTTPS](../integration/https/README.md), comparing certificate-verified
-responses with observation on and off for TLS 1.2 and 1.3.
+[`python3 tools/check_package.py`](https://github.com/pangbit/moontlsfp/blob/main/tools/check_package.py)
+builds the ZIP or accepts an [existing candidate](../README.md#verify-a-candidate-zip)
+with `--archive`. It checks every path and byte against the checkout before
+using the extracted library in two separate temporary workspaces.
+
+1. A standalone consumer imports the library and the public moontls message
+   and extension packages. It runs the packaged black-box tests on
+   `native`, `wasm-gc` and `js` with warnings treated as errors.
+2. A copy of the [examples module](https://github.com/pangbit/moontlsfp/blob/main/examples/moon.mod)
+   runs its native tests and both `basic` and `stream` against the same ZIP.
+   Its local workspace file, build outputs and dependency cache are excluded.
+
+The [CI workflow](https://github.com/pangbit/moontlsfp/blob/main/.github/workflows/ci.yml)
+targets Ubuntu 24.04 and macOS 15 with MoonBit `1.0.0-rc2+ca74ebe6d`.
+Both jobs check formatting in the root, examples and both integration
+modules. On all three backends they check the library, build in release
+mode and test in debug and release modes with `--deny-warn`. JS tests use
+Node.js 24 and wasm-gc tests use the SDK's `moonrun`. Each job also tests
+and runs the checkout's native examples and checks the committed interface
+with `moon info`.
+
+Each job verifies one ZIP, compares two independently generated synthetic
+PCAPs byte for byte and runs the [MoonCap reader](https://github.com/pangbit/moontlsfp/blob/main/integration/pcap/README.md)
+and its regression checks against that ZIP. Linux also runs
+[loopback HTTPS](https://github.com/pangbit/moontlsfp/blob/main/integration/https/README.md) for TLS 1.2 and
+1.3, comparing certificate-verified responses with observation off and on.
+These consumers use the checkout's integration sources and the extracted
+library. Dependencies such as moontls and MoonCap must be available.
 The optional client and TShark comparisons run separately.
 
 ## Local evidence and limits
 
-Unit tests cover TCP splits and TLS record fragmentation separately,
-including truncated input and the first terminal result. The MoonCap
+The synthetic Hello with a TLS 1.3 suite and no `supported_versions`
+extension tests the legacy version fallback. Unit tests cover TCP splits
+and TLS record fragmentation separately, including truncated input and
+the first terminal result. The MoonCap
 example accepts a synthetic out-of-order flow with duplicate bytes and
 rejects a gap or conflicting retransmission.
 
@@ -122,9 +138,9 @@ python3 tools/check_pcap.py --tshark /path/to/tshark --corpus "$corpus"
 
 TShark reads each original file after the script verifies its digest.
 The check compares the first ClientHello on each TCP stream with the
-packaged MoonCap reader. Repeated ClientHello messages on the same stream
-are excluded. A missing file, a changed digest, a different stream count
-or any field mismatch fails the check.
+MoonCap reader built against the packaged library. Repeated ClientHello
+messages on the same stream are excluded. A missing file, a changed digest,
+a different stream count or any field mismatch fails the check.
 
 | Input | Streams | Input to MoonCap |
 | --- | ---: | --- |

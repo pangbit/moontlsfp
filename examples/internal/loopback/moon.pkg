@@ -1,0 +1,10 @@
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/env",
+  "moonbitstack/mooncred/x509",
+  "moonbitstack/mooncrypt/sign/ed25519",
+  "moonbitstack/moontls/tls",
+}
+
+supported_targets = "native"

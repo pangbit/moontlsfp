@@ -10,9 +10,7 @@ license = "Apache-2.0"
 
 keywords = [ "tls", "ja3", "ja4", "fingerprint" ]
 
-preferred_target = "native"
-
-description = "TLS ClientHello fingerprints for MoonBit, with native moontls integration"
+description = "TLS ClientHello JA3 and JA4 fingerprints for MoonBit, integrating with moontls"
 
 import {
   "moonbitstack/moontls@0.10.1",

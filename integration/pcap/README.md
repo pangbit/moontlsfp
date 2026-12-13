@@ -18,7 +18,7 @@ It contains no user traffic. Checksums are placeholders for offline parsing.
 
 The reader prints JA3 and JA4. `--raw` adds the canonical inputs. Omit it
 when only the hashes are needed. Add `--archive /path/to/pangbit-moontlsfp-0.1.0.zip`
-to read the file with the exact packaged example.
+to build the checkout's reader against that exact library ZIP.
 
 ## Input contract
 
@@ -50,8 +50,9 @@ archive="$PWD/_build/publish/pangbit-moontlsfp-0.1.0.zip"
 work="$(mktemp -d)"
 python3 -m zipfile -e "$archive" "$work/sdk"
 python3 tools/demo.py fixture "$work/hello.pcap"
+mkdir "$work/consumer"
+(cd integration/pcap && cp moon.mod moon.pkg main.mbt "$work/consumer/")
 cd "$work"
-cp -R sdk/integration/pcap consumer
 moon work init consumer sdk
 cd consumer
 moon run . --target native -- --raw "$work/hello.pcap"

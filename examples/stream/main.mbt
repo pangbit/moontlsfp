@@ -1,0 +1,56 @@
+///|
+async fn serve(
+  sock : @socket.Tcp,
+  config : @tls.Server,
+  denied_ja4 : Set[String],
+) -> Unit {
+  defer sock.close()
+  let observer = @fp.ClientHelloStream::new()
+  let mut seen = 0
+  for ;; {
+    // Peek without consuming. Only pass new bytes to the observer.
+    let pending = sock.peek_at_least(seen + 1)
+    let end = pending.length().min(seen + 64)
+    let chunk = pending[seen:end]
+    seen += chunk.length()
+    match observer.push(chunk) {
+      NeedMore => continue
+      Rejected(reason) => {
+        println("action=close fingerprint_unavailable=\{Repr(reason)}")
+        return
+      }
+      Found(f) => {
+        if denied_ja4.contains(f.ja4) {
+          println("action=block ja4=\{f.ja4}")
+          return // defer closes TCP before any ServerHello
+        }
+        println("action=allow ja4=\{f.ja4}")
+        break
+      }
+    }
+  }
+  // Only allowed connections reach moontls. read() starts at byte zero.
+  let conn = @tls.Conn::server(config, rand=@loopback.entropy)
+  while !conn.is_connected() {
+    guard sock.read() is Some(data) else { fail("EOF during TLS handshake") }
+    conn.receive(data[:])
+    let reply = conn.take()
+    if !reply.is_empty() {
+      sock.write(reply[:])
+    }
+  }
+}
+
+///|
+async fn try_client(denied : Set[String], alpn~ : Array[String]) -> Bool {
+  @loopback.run((sock, config) => serve(sock, config, denied), alpn~)
+}
+
+///|
+async fn main {
+  let denied : Set[String] = Set([])
+  // The JA4 logged by examples/basic with moontls 0.10.1.
+  denied.insert("t13d0909h2_f91f431d341e_77ae1405c601")
+  ignore(try_client(denied, alpn=["h2", "http/1.1"]))
+  ignore(try_client(denied, alpn=["http/1.1"]))
+}

@@ -34,9 +34,10 @@ and is intended for local use only.
 With Go, a TLS-capable curl, OpenSSL and MoonBit installed, run
 `python3 tools/check_clients.py --tshark /path/to/tshark` from the checkout.
 The same `--archive` option works here.
-TShark 4.6.9 is optional; without it the program still compares the online
-observer and the separate MoonCap consumer from the same local ZIP. The Go
-and curl clients use an isolated test certificate and test TLS 1.2 and 1.3.
+TShark 4.6.9 is optional. The program always compares the online observer
+and the separate MoonCap reader, both built from the checkout against the
+same library ZIP. The Go and curl clients use an isolated test certificate
+and test TLS 1.2 and 1.3.
 If curl's TLS backend does not support TLS 1.3, pass `--curl-tls12-only`.
 That flag leaves both Go checks enabled.
 
