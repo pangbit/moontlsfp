@@ -30,6 +30,15 @@ pub fn fingerprint(scope : @moonasgi.HttpScope) -> @fp.Fingerprints? {
 }
 
 ///|
+fn denial_headers(challenge : String?) -> Array[(String, String)] {
+  let headers = [("content-type", "text/plain; charset=utf-8")]
+  if challenge is Some(value) {
+    headers.push(("www-authenticate", value))
+  }
+  headers
+}
+
+///|
 fn Policy::middleware(
   self : Policy,
   inner : @moonasgi.AsgiApp,
@@ -43,7 +52,7 @@ fn Policy::middleware(
           send(
             HttpResponseStart(
               status=rule.status,
-              headers=[("content-type", "text/plain; charset=utf-8")],
+              headers=denial_headers(rule.www_authenticate),
               trailers=false,
             ),
           )
@@ -84,6 +93,46 @@ priv struct Reply {
   status : Int32
   fields : Array[@header.Header]
   body : Bytes
+  content_length : Int32?
+}
+
+///|
+/// RFC 9110 §§8.6, 15.3.6. HEAD describes the GET representation even
+/// when the app has already suppressed its body. Never invent a zero size.
+fn Reply::new(
+  status : Int32,
+  fields : Array[@header.Header],
+  body : Bytes,
+  head~ : Bool = false,
+  declared? : Int32,
+) -> Reply {
+  let content_length = match status {
+    204 | 304 => None
+    205 => Some(0)
+    _ if head && body.is_empty() => declared
+    _ => Some(body.length())
+  }
+  let body = if head || status is (204 | 205 | 304) { b"" } else { body }
+  { status, fields, body, content_length, }
+}
+
+///|
+/// The HTTP/1 reader can report EOF while the application is still running.
+priv struct Disconnect {
+  mut closed : Bool
+  changed : @async.Cond
+}
+
+///|
+fn Disconnect::Disconnect() -> Disconnect {
+  { closed: false, changed: @async.Cond(), }
+}
+
+///|
+/// RFC 9110 §5.6.2. Field names and authentication schemes are tokens.
+fn is_token_char(c : Char) -> Bool {
+  c is ('a'..<='z' | 'A'..<='Z' | '0'..<='9') ||
+  "!#$%&'*+-.^_\u0060|~".contains(c.to_string())
 }
 
 ///|
@@ -91,19 +140,27 @@ priv struct Reply {
 /// before writing any part of the response.
 fn response_fields(
   headers : Array[(String, String)],
-) -> Array[@header.Header] raise {
+  head~ : Bool,
+) -> (Array[@header.Header], Int32?) raise {
   let fields = []
+  let mut declared = None
   let mut size = 0
   for (name, value) in headers {
+    // Enforce RFC 9113 §8.2.1 while an invalid reply can still become a
+    // stream-local 500, before the HTTP/2 connection loop encodes it.
     guard !name.is_empty() &&
-      name
-      .iter()
-      .all(c => {
-        c is ('a'..<='z' | '0'..<='9') ||
-        "!#$%&'*+-.^_\u0060|~".contains(c.to_string())
-      }) &&
+      name.iter().all(c => is_token_char(c) && !(c is ('A'..<='Z'))) &&
+      value.trim(chars=" \t") == value[:] &&
       !value.iter().any(c => (c < ' ' && c != '\t') || c == '\u007f') else {
       fail("invalid ASGI response header")
+    }
+    if head && name == "content-length" {
+      guard declared is None &&
+        !value.is_empty() &&
+        value.iter().all(c => c is ('0'..<='9')) else {
+        fail("invalid HEAD Content-Length")
+      }
+      declared = Some(@string.parse_int(value, radix=10))
     }
     if name
       is ("connection"
@@ -111,6 +168,7 @@ fn response_fields(
       | "proxy-connection"
       | "upgrade"
       | "content-length"
+      | "te"
       | "transfer-encoding"
       | "trailer") {
       continue
@@ -123,7 +181,7 @@ fn response_fields(
     guard size <= 65536 else { fail("ASGI response headers too large") }
     fields.push(field)
   }
-  fields
+  (fields, declared)
 }
 
 ///|
@@ -133,6 +191,7 @@ async fn Session::dispatch(
   self : Session,
   request : @moonasgi.HttpScope,
   body : Bytes,
+  disconnect : Disconnect,
 ) -> Reply {
   // 1. Derive addresses and the tls.fingerprint extension from the accepted
   // connection. Keep request-specific metadata from the HTTP adapter.
@@ -147,28 +206,30 @@ async fn Session::dispatch(
   let mut delivered = false
   let mut start = None
   let mut complete = false
-  let done = @async.Cond()
   let response = Buffer()
+  let head = scope.http_method == "HEAD"
   // 2. The adapter already collected this request. Deliver it once and
-  // wake further receive calls when the response is complete.
+  // wake further receive calls on response completion or peer EOF.
   async fn receive() -> @moonasgi.Event {
-    if !delivered && !complete {
+    if !delivered && !complete && !disconnect.closed {
       delivered = true
       return HttpRequest(body~, more_body=false)
     }
-    while !complete {
-      done.wait()
+    while !complete && !disconnect.closed {
+      disconnect.changed.wait()
     }
     HttpDisconnect
   }
   // 3. Validate start/body order and the size bound before either HTTP
   // adapter writes a response. This also applies to middleware denials.
   let send : @moonasgi.Send = event => {
-    guard !complete else { raise @spec.Closed("response already completed") }
+    guard !complete && !disconnect.closed else {
+      raise @spec.Closed("response completed or peer disconnected")
+    }
     match event {
       HttpResponseStart(status~, headers~, trailers=false) if start is None &&
         status is (200..<=599) =>
-        start = Some((status, response_fields(headers)))
+        start = Some((status, response_fields(headers, head~)))
       HttpResponseBody(body=part, more_body~) if start is Some(_) => {
         guard part.length() <= max_body - response.length() else {
           fail("ASGI response too large")
@@ -176,7 +237,7 @@ async fn Session::dispatch(
         response.write_bytesview(part[:])
         if !more_body {
           complete = true
-          done.broadcast()
+          disconnect.changed.broadcast()
         }
       }
       _ => fail("unsupported or out-of-order ASGI event")
@@ -184,11 +245,10 @@ async fn Session::dispatch(
   }
   // 4. Run the policy-wrapped app. The HTTP adapter frames the final reply.
   (self.app)(Http(scope), receive, send)
-  guard start is Some((status, fields)) && complete else {
+  guard start is Some((status, (fields, declared))) && complete else {
     fail("incomplete ASGI response")
   }
-  let body = if status is (204 | 304) { b"" } else { response.to_bytes() }
-  { status, fields, body, }
+  Reply::new(status, fields, response.to_bytes(), head~, declared?)
 }
 
 ///|
@@ -196,13 +256,19 @@ async fn Session::respond(
   self : Session,
   request : @moonasgi.HttpScope,
   body : Bytes,
+  disconnect~ : Disconnect = Disconnect(),
 ) -> Reply {
-  self.dispatch(request, body) catch {
+  self.dispatch(request, body, disconnect) catch {
     err => {
       if @async.is_being_cancelled() {
         raise err
       }
-      { status: 500, fields: [], body: b"Internal Server Error", }
+      Reply::new(
+        500,
+        [],
+        b"Internal Server Error",
+        head=request.http_method == "HEAD",
+      )
     }
   }
 }

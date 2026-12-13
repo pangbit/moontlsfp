@@ -21,9 +21,14 @@ test "strict rulesets reject malformed syntax, duplicates, bad types and inert r
       "{\"ja4_prefix\":\"t12\",\"ja3\":false}", "{\"ja4_prefix\":\"t12\",\"ja3\":null}",
       "{\"ja4_prefix\":\"t12\",\"status\":403.5}", "{\"ja4_prefix\":\"t12\",\"status\":200}",
       "{\"ja4_prefix\":\"t12\",\"status\":600}", "{\"ja4_prefix\":\"t12\",\"status\":\"403\"}",
-      "{\"ja4_prefix\":\"t12\",\"path_prefix\":\"admin\"}", "{\"ja4_prefix\":\"t12\",\"path_prefix\":\"/a?b\"}",
-      "{\"ja4_prefix\":\"t12\",\"ua_contains\":\"\"}", "{\"ja4_prefix\":\"t12\",\"reason\":\" \"}",
-      "{\"ja4_prefix\":\"t12\",\"reason\":\"bad\\nreason\"}", "{\"ja4_prefix\":\"t12\",\"ja4\":\"t13d0909h2_f91f431d341e_77ae1405c601\"}",
+      "{\"ja4_prefix\":\"t12\",\"status\":401}", "{\"ja4_prefix\":\"t12\",\"status\":401,\"www_authenticate\":\" \"}",
+      "{\"ja4_prefix\":\"t12\",\"status\":401,\"www_authenticate\":\"realm=api\"}",
+      "{\"ja4_prefix\":\"t12\",\"status\":401,\"www_authenticate\":\"Bearer \"}",
+      "{\"ja4_prefix\":\"t12\",\"status\":401,\"www_authenticate\":\"Bearer\\ninvalid\"}",
+      "{\"ja4_prefix\":\"t12\",\"www_authenticate\":\"Bearer\"}", "{\"ja4_prefix\":\"t12\",\"path_prefix\":\"admin\"}",
+      "{\"ja4_prefix\":\"t12\",\"path_prefix\":\"/a?b\"}", "{\"ja4_prefix\":\"t12\",\"ua_contains\":\"\"}",
+      "{\"ja4_prefix\":\"t12\",\"reason\":\" \"}", "{\"ja4_prefix\":\"t12\",\"reason\":\"bad\\nreason\"}",
+      "{\"ja4_prefix\":\"t12\",\"ja4\":\"t13d0909h2_f91f431d341e_77ae1405c601\"}",
     ] {
     try @guard.Policy::from_json("{\"http_rules\":[\{rule}]}") catch {
       @guard.InvalidPolicy(message) =>

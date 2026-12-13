@@ -23,6 +23,8 @@ moon -C examples/asgi run . -- --policy policy.example.json
 [Handshake tests](handshake_wbtest.mbt) check for zero reply bytes on
 denial and a successful handshake after fragmented input. [HTTP tests](http_wbtest.mbt)
 cover both protocols, forged headers, request isolation and flow control.
+[Additional HTTP tests](http_edge_wbtest.mbt) exercise disconnects, pipelined
+requests, response framing, stream resets and graceful HTTP/2 shutdown.
 [Policy tests](guard/policy_test.mbt) exercise the configuration loader.
 
 ## Expected output
@@ -101,9 +103,35 @@ let policy = @guard.Policy::new(
   case-sensitive substring in any User-Agent field. The first match wins.
   `status` defaults to 403 and accepts 400–599. `reason` is the UTF-8
   response body and defaults to `Forbidden`.
+- A 401 rule must now include `www_authenticate`, for example
+  `"www_authenticate": "Bearer realm=\"api\""`. The application chooses a
+  complete ASCII challenge appropriate for its authentication scheme.
+  The guard checks the scheme token and header syntax, then sends it in
+  `WWW-Authenticate` ([RFC 9110 §15.5.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.2)).
+  Other statuses reject this setting.
 - The [loader](guard/ruleset.mbt) rejects malformed JSON, duplicate or
   unknown keys, empty objects, nulls and invalid selectors with
   `@guard.InvalidPolicy`. The demo exits with code 2 before listening.
+
+## HTTP behavior
+
+- Both protocols answer [Expect: 100-continue](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.1)
+  before waiting for the body. A declared size over 1 MiB receives 413
+  instead of an invitation to upload.
+- A HEAD response carries no body. The adapter uses the size of the
+  buffered GET representation or, when the app omits the body, its
+  validated [Content-Length](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6).
+  Responses with status 204, [205](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.6)
+  or 304 also carry no body.
+- On HTTP/1.1, a waiting ASGI `receive` gets
+  [HttpDisconnect](https://asgi.readthedocs.io/en/stable/specs/www.html#disconnect-receive-event)
+  on peer EOF. The reader preserves pipelined input and pauses read-ahead
+  once the parser has buffered at least 16 KiB of the next exchange.
+- On HTTP/2, invalid response fields produce a 500 on that stream.
+  A client reset cancels its own task. A graceful
+  [GOAWAY](https://www.rfc-editor.org/rfc/rfc9113.html#section-6.8)
+  stops new streams and allows existing replies to finish across flow-control
+  windows within the connection deadline.
 
 ## Caveats
 

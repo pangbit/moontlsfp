@@ -6,6 +6,7 @@ import {
   "moonbitlang/core/async/socket",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
+  "moonbitlang/core/string",
   "moonbitstack/moontls/tls",
   "moonbitstack/moonhttp/header",
   "moonbitstack/moonhttp/http1",

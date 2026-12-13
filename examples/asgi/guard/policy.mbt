@@ -14,6 +14,7 @@ pub struct HttpRule {
   ua_contains : String?
   status : Int32
   reason : String
+  www_authenticate : String?
 }
 
 ///|
@@ -73,6 +74,7 @@ pub fn HttpRule::new(
   ua_contains? : String,
   status~ : Int32 = 403,
   reason~ : String = "Forbidden",
+  www_authenticate? : String,
 ) -> HttpRule raise PolicyError {
   guard ja4 is Some(_) || ja4_prefix is Some(_) || ja3 is Some(_) else {
     raise InvalidPolicy("HTTP rule needs ja4, ja4_prefix or ja3")
@@ -106,10 +108,41 @@ pub fn HttpRule::new(
   guard status is (400..<=599) else {
     raise InvalidPolicy("status must be 400..599")
   }
+  // RFC 9110 §15.5.2. Only the application can choose a suitable challenge.
+  match www_authenticate {
+    None if status == 401 =>
+      raise InvalidPolicy("status 401 requires www_authenticate")
+    Some(_) if status != 401 =>
+      raise InvalidPolicy("www_authenticate requires status 401")
+    Some(value) => {
+      let scheme = match value.split_once(" ") {
+        Some((token, _)) => token
+        None => value[:]
+      }
+      guard !scheme.is_empty() &&
+        scheme.iter().all(is_token_char) &&
+        value.iter().all(c => c is (' '..<='~')) else {
+        raise InvalidPolicy("expected an ASCII WWW-Authenticate challenge")
+      }
+      ignore(response_fields(denial_headers(www_authenticate), head=false)) catch {
+        _ => raise InvalidPolicy("invalid WWW-Authenticate header")
+      }
+    }
+    None => ()
+  }
   guard @utf8.encode(reason).length() <= max_body else {
     raise InvalidPolicy("reason exceeds the 1 MiB response limit")
   }
-  { path_prefix, ja4, ja4_prefix, ja3, ua_contains, status, reason, }
+  {
+    path_prefix,
+    ja4,
+    ja4_prefix,
+    ja3,
+    ua_contains,
+    status,
+    reason,
+    www_authenticate,
+  }
 }
 
 ///|

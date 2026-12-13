@@ -24,10 +24,10 @@ fn response_bytes(
     reply.status,
     fields=reply.fields,
     keep_alive~,
-    body=if reply.status is (204 | 304) {
-      Empty
-    } else {
-      Sized(reply.body.length())
+    body=match reply.content_length {
+      Some(n) => Sized(n)
+      None if reply.status is (204 | 304) => Empty
+      None => Chunked // HEAD with unknown GET length. moonhttp suppresses chunks.
     },
   )
   let out = Buffer()
@@ -40,13 +40,48 @@ fn response_bytes(
 }
 
 ///|
+/// One reader owns TLS while the app runs. Keep a bounded amount of
+/// pipelined input in the parser for start_next, and wake a pending ASGI
+/// receive on EOF. The group stops the reader before the response write.
+async fn Session::http1_reply(
+  self : Session,
+  h1 : @http1.Conn,
+  scope : @moonasgi.HttpScope,
+  body : Bytes,
+) -> Reply? {
+  let disconnect = Disconnect()
+  let mut reply = None
+  @async.with_task_group(group => {
+    group.spawn_bg(
+      () => {
+        while h1.trailing().length() < @http1.limits.head {
+          guard self.wire.read() is Some(bytes) else {
+            disconnect.closed = true
+            disconnect.changed.broadcast()
+            return
+          }
+          h1.receive(bytes[:])
+        }
+      },
+      no_wait=true,
+    )
+    reply = Some(self.respond(scope, body, disconnect~))
+  })
+  if disconnect.closed {
+    None
+  } else {
+    reply
+  }
+}
+
+///|
 async fn Session::http1(self : Session) -> Unit {
   let h1 = @http1.Conn::new(Server)
   let mut request : @moonasgi.HttpScope? = None
   let body = Buffer()
   async fn reject(status : Int32) -> Unit {
     self.wire.write(
-      response_bytes(h1, { status, fields: [], body: b"", }, keep_alive=false),
+      response_bytes(h1, Reply::new(status, [], b""), keep_alive=false),
     )
   }
   for ;; {
@@ -81,7 +116,9 @@ async fn Session::http1(self : Session) -> Unit {
         guard request is Some(scope) else { fail("missing HTTP/1 request") }
         // Dispatch one complete request through the common ASGI middleware.
         // A policy response uses the same HTTP framing as an app response.
-        let reply = self.respond(scope, body.to_bytes())
+        guard self.http1_reply(h1, scope, body.to_bytes()) is Some(reply) else {
+          return
+        }
         self.wire.write(response_bytes(h1, reply))
         // Keep the TLS session and its fingerprint. Reset only the HTTP
         // message state when both peers can start the next request.

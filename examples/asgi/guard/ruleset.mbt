@@ -34,6 +34,7 @@ fn[T : @json.FromJson] field(
 fn parse_rule(value : Json) -> HttpRule raise PolicyError {
   let obj = ruleset_fields(value, [
     "path_prefix", "ja4", "ja4_prefix", "ja3", "ua_contains", "status", "reason",
+    "www_authenticate",
   ])
   // Reuse the typed constructor so file-based and in-code rules accept
   // the same fingerprint formats and combinations of conditions.
@@ -45,6 +46,7 @@ fn parse_rule(value : Json) -> HttpRule raise PolicyError {
     ua_contains?=field(obj, "ua_contains"),
     status?=field(obj, "status"),
     reason?=field(obj, "reason"),
+    www_authenticate?=field(obj, "www_authenticate"),
   )
 }
 

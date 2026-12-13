@@ -105,7 +105,7 @@ async test "exact JA3 and JA4 selectors, AND conditions and rule priority" {
     let text =
       $|{"http_rules":[
       $|  {"path_prefix":"/api","ja4":"\{f.ja4}","ua_contains":"bot","status":429,"reason":"Slow down"},
-      $|  {"path_prefix":"/api","ja3":"\{f.ja3}","status":401,"reason":"Denied"}
+      $|  {"path_prefix":"/api","ja3":"\{f.ja3}","status":401,"www_authenticate":"Bearer","reason":"Denied"}
       $|]}
     let policy = @guard.Policy::from_json(text)
     let (_, result) = exchange(policy, alpn, [

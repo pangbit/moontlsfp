@@ -12,7 +12,7 @@ priv enum Stream {
 /// bounded queue lets socket reads and independent applications wake that loop.
 priv enum Input {
   Network(Bytes?)
-  Ready(Int32, Reply, head~ : Bool)
+  Ready(Int32, Reply)
 }
 
 ///|
@@ -44,18 +44,15 @@ fn start_reply(
   streams : Map[Int32, Stream],
   id : Int32,
   reply : Reply,
-  head~ : Bool,
 ) -> Unit raise {
   // A reset can overtake the application completion in the queue.
   guard streams.get(id) is Some(Running(_)) else { return }
   let fields = [@header.Header::of(":status", reply.status.to_string())]
   fields.append(reply.fields)
-  if reply.status != 204 && reply.status != 304 {
-    fields.push(
-      @header.Header::of("content-length", reply.body.length().to_string()),
-    )
+  if reply.content_length is Some(n) {
+    fields.push(@header.Header::of("content-length", n.to_string()))
   }
-  let end = head || reply.body.is_empty()
+  let end = reply.body.is_empty()
   h2.headers(id, fields, end~)
   if end {
     streams.remove(id)
@@ -73,6 +70,8 @@ async fn Session::http2(self : Session) -> Unit {
     settings=@http2.Settings::new(max_concurrent_streams=Some(limit)),
   )
   let streams : Map[Int32, Stream] = Map([])
+  let expecting : Set[Int32] = Set([])
+  let mut draining = false
   let input : @async.Queue[Input] = @async.Queue(kind=Blocking(limit))
   @async.with_task_group(group => {
     group.spawn_bg(
@@ -100,9 +99,44 @@ async fn Session::http2(self : Session) -> Unit {
       }
       match event {
         NeedData => {
+          // RFC 9110 §10.1.1. Process any already-buffered DATA, END_STREAM
+          // or reset before deciding whether the peer is waiting for 100.
+          for id in expecting {
+            guard streams.get(id) is Some(Receiving(scope, body)) else {
+              continue
+            }
+            let oversized = scope.headers
+              .iter()
+              .any(pair => {
+                guard pair.0 == "content-length" else { return false }
+                let n = @string.parse_int(pair.1, radix=10) catch {
+                  _ => return true
+                }
+                n > max_body
+              })
+            if oversized {
+              h2.headers(id, [@header.Header::of(":status", "413")], end=true)
+              h2.reset(id)
+              streams.remove(id)
+            } else if body.is_empty() {
+              h2.headers(id, [@header.Header::of(":status", "100")])
+            }
+          }
+          expecting.clear()
           // Flush pending frames before sleeping. Either socket input or
           // a completed ASGI task can now advance the connection.
           self.wire.write(h2.take())
+          if draining && streams.is_empty() {
+            // WINDOW_UPDATE and the peer's close_notify can cross our final
+            // DATA. Keep reading until EOF under the connection deadline so
+            // closing TCP with unread bytes cannot reset the last response.
+            self.wire.finish()
+            for ;; {
+              if input.get() is Network(None) {
+                return
+              }
+            }
+          }
           match input.get() {
             Network(None) => return
             Network(Some(data)) => {
@@ -115,8 +149,7 @@ async fn Session::http2(self : Session) -> Unit {
                 h2.receive(plain[:])
               }
             }
-            Ready(id, reply, head~) =>
-              start_reply(h2, streams, id, reply, head~)
+            Ready(id, reply) => start_reply(h2, streams, id, reply)
           }
         }
         Request(stream~, fields~) => {
@@ -138,6 +171,13 @@ async fn Session::http2(self : Session) -> Unit {
             continue
           }
           streams[stream] = Receiving(scope, Buffer())
+          if scope.headers
+            .iter()
+            .any(pair => {
+              pair.0 == "expect" && pair.1.to_lower() == "100-continue"
+            }) {
+            expecting.insert(stream)
+          }
         }
         Data(stream~, data~) => {
           h2.acknowledge(stream, data.length())
@@ -160,9 +200,7 @@ async fn Session::http2(self : Session) -> Unit {
             group.spawn(
               () => {
                 let reply = self.respond(scope, body.to_bytes())
-                input.put(
-                  Ready(stream, reply, head=scope.http_method == "HEAD"),
-                )
+                input.put(Ready(stream, reply))
               },
               no_wait=true,
             ),
@@ -180,6 +218,13 @@ async fn Session::http2(self : Session) -> Unit {
           }
           streams.remove(stream)
         }
+        GoAway(code~, ..) if code == @http2.error_no_error =>
+          // RFC 9113 §6.8. Stop new streams, but keep handling flow control
+          // and application completions until all existing replies flush.
+          if !draining {
+            draining = true
+            h2.goaway()
+          }
         GoAway(..) | Closed => return
         _ => () // PING/SETTINGS acks are automatic. No ASGI request trailers.
       }
