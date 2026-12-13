@@ -126,45 +126,39 @@ and [validation rules](docs/compatibility.md#input-validation).
 
 ## Run the repository examples
 
-**Run all commands below from a [Git checkout](https://github.com/pangbit/moontlsfp).**
-The Mooncakes ZIP omits `examples/`, `integration/` and `tools/`. Use MoonBit
-`1.0.0-rc2+ca74ebe6d`, a C compiler and access to the dependencies through
-the local cache or Mooncakes.
+Start with the [examples guide](https://github.com/pangbit/moontlsfp/blob/main/examples/README.md)
+for a walkthrough of all five programs. Run the commands from the root of a
+[Git checkout](https://github.com/pangbit/moontlsfp). Each example is a
+standalone native module whose `moon.work` links to the library two levels
+up. The Mooncakes ZIP excludes `examples/` and `tools/`.
+
+Use MoonBit `1.0.0-rc2+ca74ebe6d`, a C compiler and dependencies from the
+local cache or Mooncakes. The [launcher](https://github.com/pangbit/moontlsfp/blob/main/tools/demo.py)
+for HTTPS and PCAP needs Python 3.9+. HTTPS also requires curl and OpenSSL
+with `req -addext` support.
+
+| Example | What to look for | Run |
+| --- | --- | --- |
+| 1 · [basic](https://github.com/pangbit/moontlsfp/blob/main/examples/basic/README.md) | A completed loopback handshake and both fingerprints with their inputs | `moon -C examples/basic run .` |
+| 2 · [stream](https://github.com/pangbit/moontlsfp/blob/main/examples/stream/README.md) | The same JA4 blocked before ServerHello, then a successful handshake with a different ALPN offer | `moon -C examples/stream run .` |
+| 3 · [https](https://github.com/pangbit/moontlsfp/blob/main/examples/https/README.md) | curl verifies a temporary certificate and gets the same HTTP 200 response with observation off and on | `python3 tools/demo.py https` |
+| 4 · [pcap](https://github.com/pangbit/moontlsfp/blob/main/examples/pcap/README.md) | MoonCap reassembles out-of-order and repeated TCP bytes offline | `python3 tools/demo.py pcap --raw` |
+| 5 · [asgi](https://github.com/pangbit/moontlsfp/blob/main/examples/asgi/README.md) | A TCP denial followed by route and User-Agent checks over HTTP/1.1 and HTTP/2 | `moon -C examples/asgi run .` |
+
+The [stream test](https://github.com/pangbit/moontlsfp/blob/main/examples/stream/policy_wbtest.mbt)
+checks that the same offer succeeds with an empty denylist. The ASGI tests
+use a [sample policy](https://github.com/pangbit/moontlsfp/blob/main/examples/asgi/policy.example.json)
+and check that the server's `tls.fingerprint` extension takes its values
+from the connection even when the client sends forged headers.
 
 ```sh
-cd examples
-moon run basic
-moon run stream
-moon test --target native --deny-warn
-cd ..
+moon -C examples/stream test --target native --deny-warn
+moon -C examples/asgi test --target native --deny-warn
 ```
 
-The [loopback helper](https://github.com/pangbit/moontlsfp/blob/main/examples/internal/loopback/loopback.mbt)
-creates a temporary certificate and connects a real client to `127.0.0.1`.
-[basic](https://github.com/pangbit/moontlsfp/blob/main/examples/basic/main.mbt) prints both fingerprints and their
-inputs. [stream](https://github.com/pangbit/moontlsfp/blob/main/examples/stream/main.mbt) blocks the same JA4
-before ServerHello, then completes a handshake with a different ALPN offer.
-The [policy test](https://github.com/pangbit/moontlsfp/blob/main/examples/stream/policy_wbtest.mbt) also verifies
-the first client succeeds with an empty denylist.
-
-## Try HTTPS and offline PCAP
-
-The [demo launcher](https://github.com/pangbit/moontlsfp/blob/main/tools/demo.py) needs Python 3.9+.
-For HTTPS, install curl and OpenSSL with `req -addext` support.
-
-```sh
-python3 tools/demo.py https
-python3 tools/demo.py pcap --raw
-```
-
-The [HTTPS demo](https://github.com/pangbit/moontlsfp/blob/main/integration/https/README.md) checks that curl
-verifies the temporary loopback certificate and receives HTTP 200 with the
-same body (`fingerprint`) with observation off and on. The default is TLS 1.2.
-Add `--tls both` if curl also supports TLS 1.3.
-
-The [MoonCap demo](https://github.com/pangbit/moontlsfp/blob/main/integration/pcap/README.md) reads a temporary
-synthetic PCAP with out-of-order and duplicate TCP segments. To keep and
-replay the same sample, give it a new path.
+HTTPS uses TLS 1.2 by default. Add `--tls both` if curl also supports TLS 1.3.
+The PCAP demo generates a temporary synthetic capture. To keep and replay
+the same sample, give it a new path.
 
 ```sh
 sample_dir="$(mktemp -d)"
@@ -198,8 +192,8 @@ python3 tools/check_pcap.py --archive "$archive"
 
 Each `--archive` command checks all 11 files byte for byte against the
 checkout. The [package check](https://github.com/pangbit/moontlsfp/blob/main/tools/check_package.py) runs the
-public API tests in a separate consumer on native, wasm-gc and js, then
-tests and runs the checkout's native examples against the extracted library.
+public API tests in a separate consumer on native, wasm-gc and js. It then
+runs `basic` and tests and runs `stream` and `asgi` against the extracted library.
 See [compatibility and verification](docs/compatibility.md) for coverage and limits.
 
 Licensed under [Apache-2.0](LICENSE).

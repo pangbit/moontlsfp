@@ -37,11 +37,15 @@ jobs:
       - run: moon update
       - run: moon fmt --check
       - run: moon fmt --check
-        working-directory: examples
+        working-directory: examples/basic
       - run: moon fmt --check
-        working-directory: integration/https
+        working-directory: examples/stream
       - run: moon fmt --check
-        working-directory: integration/pcap
+        working-directory: examples/https
+      - run: moon fmt --check
+        working-directory: examples/pcap
+      - run: moon fmt --check
+        working-directory: examples/asgi
       - name: Check, build and test the library on each backend
         run: |
           for target in native wasm-gc js; do
@@ -52,12 +56,19 @@ jobs:
             moon test --target "$target" --release --deny-warn
             echo "::endgroup::"
           done
-      - name: Test and run the loopback examples
-        working-directory: examples
+      - name: Observe a loopback TLS handshake
+        working-directory: examples/basic
+        run: moon run .
+      - name: Test and run the pre-ServerHello policy
+        working-directory: examples/stream
         run: |
           moon test --target native --deny-warn
-          moon run basic
-          moon run stream
+          moon run .
+      - name: Test and run the two-tier HTTP/1.1 and HTTP/2 ASGI guard
+        working-directory: examples/asgi
+        run: |
+          moon test --target native --deny-warn
+          moon run .
       - run: moon info
       - name: Check committed interfaces
         run: test -z "$(git status --porcelain=v1 --untracked-files=all -- ':(glob)**/pkg.generated.mbti')"

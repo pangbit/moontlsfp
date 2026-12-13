@@ -1,0 +1,19 @@
+{
+  "deny_ja4": ["t13d090800_f91f431d341e_77ae1405c601"],
+  "deny_ja3": [],
+  "deny_ja4_prefixes": ["t10", "t11", "t12i"],
+  "fail_closed_on_rejected": true,
+  "http_rules": [
+    {
+      "path_prefix": "/admin",
+      "ja4_prefix": "t13d0909",
+      "status": 403,
+      "reason": "Restricted route"
+    },
+    {
+      "ua_contains": "Mozilla/5.0",
+      "ja4_prefix": "t13d0909",
+      "reason": "User-Agent mismatch"
+    }
+  ]
+}

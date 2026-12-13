@@ -1,4 +1,4 @@
-name = "example/moontlsfp-examples"
+name = "example/moontlsfp-stream"
 
 version = "0.1.0"
 

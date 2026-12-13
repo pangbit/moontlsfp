@@ -121,42 +121,36 @@ pub fn ja4_from_body(body : BytesView) -> String? raise @fp.FingerprintError {
 
 ## 运行仓库示例
 
-**以下命令均从 [Git 仓库](https://github.com/pangbit/moontlsfp)根目录开始执行。**
-Mooncakes ZIP 不包含 `examples/`、`integration/` 和 `tools/`。需要 MoonBit
-`1.0.0-rc2+ca74ebe6d`、C 编译器，以及本地缓存或 Mooncakes 中的依赖。
+从[中文示例导览](https://github.com/pangbit/moontlsfp/blob/main/examples/README.zh-CN.md)
+可以按场景选择示例，跟着代码理解每一步。以下命令都从
+[Git 仓库](https://github.com/pangbit/moontlsfp)根目录执行。每个示例都是独立的
+native 模块，通过自己的 `moon.work` 引用上两级目录的库。Mooncakes ZIP
+不包含 `examples/` 和 `tools/`。
+
+需要 MoonBit `1.0.0-rc2+ca74ebe6d`、C 编译器，以及本地缓存或 Mooncakes
+中的依赖。HTTPS 和 PCAP 的[启动脚本](https://github.com/pangbit/moontlsfp/blob/main/tools/demo.py)
+需要 Python 3.9 或更高版本。HTTPS 还需要 curl 和支持 `req -addext` 的 OpenSSL。
+
+| 示例 | 观察重点 | 运行命令 |
+| --- | --- | --- |
+| 1 · [basic](https://github.com/pangbit/moontlsfp/blob/main/examples/basic/README.md) | 在回环握手中打印两种指纹及计算原文，确认握手完成 | `moon -C examples/basic run .` |
+| 2 · [stream](https://github.com/pangbit/moontlsfp/blob/main/examples/stream/README.md) | 在 ServerHello 前拦截相同的 JA4，随后放行另一组 ALPN 并完成握手 | `moon -C examples/stream run .` |
+| 3 · [https](https://github.com/pangbit/moontlsfp/blob/main/examples/https/README.md) | 让 curl 验证临时证书，确认开启和关闭观察时都收到相同的 HTTP 200 响应 | `python3 tools/demo.py https` |
+| 4 · [pcap](https://github.com/pangbit/moontlsfp/blob/main/examples/pcap/README.md) | 用 MoonCap 离线重组含乱序和重传的 TCP 数据 | `python3 tools/demo.py pcap --raw` |
+| 5 · [asgi](https://github.com/pangbit/moontlsfp/blob/main/examples/asgi/README.md) | 先演示 TCP 拦截，再对 HTTP/1.1 和 HTTP/2 按路径与 User-Agent 执行策略 | `moon -C examples/asgi run .` |
+
+[stream 策略测试](https://github.com/pangbit/moontlsfp/blob/main/examples/stream/policy_wbtest.mbt)
+还会验证拒绝名单为空时，同一客户端可以完成握手。ASGI 测试使用
+[示例规则](https://github.com/pangbit/moontlsfp/blob/main/examples/asgi/policy.example.json)，
+验证即使客户端伪造请求头，`tls.fingerprint` 扩展中的指纹也只来自服务端对连接的观察。
 
 ```sh
-cd examples
-moon run basic
-moon run stream
-moon test --target native --deny-warn
-cd ..
+moon -C examples/stream test --target native --deny-warn
+moon -C examples/asgi test --target native --deny-warn
 ```
 
-[回环测试环境](https://github.com/pangbit/moontlsfp/blob/main/examples/internal/loopback/loopback.mbt)
-生成临时证书，用真实客户端连接 `127.0.0.1`。
-[basic](https://github.com/pangbit/moontlsfp/blob/main/examples/basic/main.mbt) 打印两个指纹及计算原文。
-[stream](https://github.com/pangbit/moontlsfp/blob/main/examples/stream/main.mbt) 在 ServerHello 前拦截相同的 JA4，
-随后放行使用另一组 ALPN 的连接并完成握手。
-[策略测试](https://github.com/pangbit/moontlsfp/blob/main/examples/stream/policy_wbtest.mbt)
-还验证了拒绝名单为空时，第一个客户端也能完成握手。
-
-## 体验 HTTPS 和离线 PCAP
-
-[演示脚本](https://github.com/pangbit/moontlsfp/blob/main/tools/demo.py) 需要 Python 3.9 或更高版本。
-HTTPS 示例还需 curl 和支持 `req -addext` 的 OpenSSL。
-
-```sh
-python3 tools/demo.py https
-python3 tools/demo.py pcap --raw
-```
-
-[HTTPS 示例](https://github.com/pangbit/moontlsfp/blob/main/integration/https/README.md) 让 curl 验证本地临时证书，
-检查关闭和开启观察时是否都收到 HTTP 200 和相同正文 `fingerprint`。
-默认使用 TLS 1.2，若 curl 也支持 TLS 1.3，可加 `--tls both` 验证两个版本。
-
-[MoonCap 示例](https://github.com/pangbit/moontlsfp/blob/main/integration/pcap/README.md) 读取临时生成的合成 PCAP，
-其中包含乱序和重复的 TCP 段。要保留样本并重复读取，可指定一个新文件路径。
+HTTPS 默认使用 TLS 1.2，若 curl 也支持 TLS 1.3，可加 `--tls both` 验证两个版本。
+PCAP 示例默认临时生成合成数据。要保留样本并重复读取，可指定一个新文件路径。
 
 ```sh
 sample_dir="$(mktemp -d)"
@@ -189,7 +183,7 @@ python3 tools/check_pcap.py --archive "$archive"
 
 每条带 `--archive` 的命令都会核对 ZIP 中的 11 个文件，逐字节比对本地源码。
 [包验证脚本](https://github.com/pangbit/moontlsfp/blob/main/tools/check_package.py) 在独立下游模块中分别用
-native、wasm-gc 和 js 运行公开 API 测试，再用解压出的库测试和运行仓库中的
-native 示例。验证范围及限制见[兼容性说明](docs/compatibility.md)。
+native、wasm-gc 和 js 运行公开 API 测试，再用解压出的库运行 `basic`、
+测试并运行 `stream` 和 `asgi`。验证范围及限制见[兼容性说明](docs/compatibility.md)。
 
 本项目采用 [Apache-2.0](LICENSE) 许可证。

@@ -52,15 +52,18 @@ def extract_candidate(sdk, archive):
     print(f"Verified {len(names)} files in {archive}.", flush=True)
 
 
+def prepare_example(root, name):
+    # Replace the checkout's ../.. workspace link with the extracted candidate.
+    consumer = root / name
+    shutil.copytree(ROOT / "examples" / name, consumer, ignore=IGNORE_LOCAL)
+    run(["moon", "work", "init", ".", "../sdk"], cwd=consumer)
+    return consumer
+
+
 def build_example(root, name):
-    # Separate workspaces keep the two examples' dependencies independent.
-    parent = root / (name + "-work")
-    parent.mkdir()
-    consumer = parent / "consumer"
-    shutil.copytree(ROOT / "integration" / name, consumer, ignore=IGNORE_LOCAL)
-    run(["moon", "work", "init", "consumer", "../sdk"], cwd=parent)
+    consumer = prepare_example(root, name)
     run(["moon", "build", "--target", "native", "--deny-warn"], cwd=consumer)
-    app = next(parent.glob(f"**/native/debug/build/**/moontlsfp-{name}.exe"), None)
+    app = next(consumer.glob(f"**/native/debug/build/**/moontlsfp-{name}.exe"), None)
     if app is None:
         raise RuntimeError(f"{name} executable not found")
     return app
@@ -97,12 +100,12 @@ def main():
             print(f"Testing standalone consumer on {target}.", flush=True)
             run(["moon", "test", ".", "--target", target, "--deny-warn"], cwd=consumer)
 
-        examples = workspace / "examples"
-        shutil.copytree(ROOT / "examples", examples, ignore=IGNORE_LOCAL)
-        run(["moon", "work", "init", ".", "../sdk"], cwd=examples)
-        run(["moon", "test", "--target", "native", "--deny-warn"], cwd=examples)
-        run(["moon", "run", "basic"], cwd=examples)
-        run(["moon", "run", "stream"], cwd=examples)
+        for name in ("basic", "stream", "asgi"):
+            print(f"Checking examples/{name} against the extracted ZIP.", flush=True)
+            example = prepare_example(workspace, name)
+            if name in ("stream", "asgi"):
+                run(["moon", "test", "--target", "native", "--deny-warn"], cwd=example)
+            run(["moon", "run", "."], cwd=example)
 
 
 if __name__ == "__main__":

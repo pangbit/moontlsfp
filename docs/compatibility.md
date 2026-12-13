@@ -57,35 +57,47 @@ incomplete stream from a pending read.
 Run the tools from a trusted Git checkout. The Mooncakes ZIP contains
 11 files, covering the module and package manifests, library sources,
 black-box tests, generated interface, license and documentation.
-`examples/`, `integration/` and `tools/` stay in the repository.
+The five standalone native modules in `examples/` and the launchers in
+`tools/` stay in the repository. See the [examples guide](https://github.com/pangbit/moontlsfp/blob/main/examples/README.md)
+or [中文示例导览](https://github.com/pangbit/moontlsfp/blob/main/examples/README.zh-CN.md)
+for prerequisites and commands.
 
 [`python3 tools/check_package.py`](https://github.com/pangbit/moontlsfp/blob/main/tools/check_package.py)
 builds the ZIP or accepts an [existing candidate](../README.md#verify-a-candidate-zip)
 with `--archive`. It checks every path and byte against the checkout before
-using the extracted library in two separate temporary workspaces.
+using the extracted library in four separate temporary workspaces. Each
+example copy excludes its build output, dependency cache and local
+`moon.work`. The new workspace points to the extracted SDK.
 
 1. A standalone consumer imports the library and the public moontls message
    and extension packages. It runs the packaged black-box tests on
    `native`, `wasm-gc` and `js` with warnings treated as errors.
-2. A copy of the [examples module](https://github.com/pangbit/moontlsfp/blob/main/examples/moon.mod)
-   runs its native tests and both `basic` and `stream` against the same ZIP.
-   Its local workspace file, build outputs and dependency cache are excluded.
+2. [basic](https://github.com/pangbit/moontlsfp/blob/main/examples/basic/README.md)
+   observes the first ClientHello and checks that the TLS client connects.
+3. [stream](https://github.com/pangbit/moontlsfp/blob/main/examples/stream/README.md)
+   tests and runs the pre-ServerHello JA4 policy, covering the empty denylist,
+   a matching offer and a different ALPN offer.
+4. The [ASGI guard](https://github.com/pangbit/moontlsfp/blob/main/examples/asgi/README.md)
+   tests and runs both tiers against the extracted library. It checks for
+   zero TLS bytes on denial and verifies route and User-Agent decisions over
+   HTTP/1.1 keep-alive and multiple HTTP/2 streams. The middleware reads the
+   server's `tls.fingerprint` scope extension after removing forged headers.
 
 The [CI workflow](https://github.com/pangbit/moontlsfp/blob/main/.github/workflows/ci.yml)
 targets Ubuntu 24.04 and macOS 15 with MoonBit `1.0.0-rc2+ca74ebe6d`.
-Both jobs check formatting in the root, examples and both integration
-modules. On all three backends they check the library, build in release
+Both jobs check formatting in the root and all five example modules.
+On all three backends they check the library, build in release
 mode and test in debug and release modes with `--deny-warn`. JS tests use
-Node.js 24 and wasm-gc tests use the SDK's `moonrun`. Each job also tests
-and runs the checkout's native examples and checks the committed interface
-with `moon info`.
+Node.js 24 and wasm-gc tests use the SDK's `moonrun`. Each job also runs
+`basic`, tests and runs `stream` and `asgi` from the checkout, then checks
+the committed interface with `moon info`.
 
 Each job verifies one ZIP, compares two independently generated synthetic
-PCAPs byte for byte and runs the [MoonCap reader](https://github.com/pangbit/moontlsfp/blob/main/integration/pcap/README.md)
+PCAPs byte for byte and runs the [MoonCap reader](https://github.com/pangbit/moontlsfp/blob/main/examples/pcap/README.md)
 and its regression checks against that ZIP. Linux also runs
-[loopback HTTPS](https://github.com/pangbit/moontlsfp/blob/main/integration/https/README.md) for TLS 1.2 and
+[loopback HTTPS](https://github.com/pangbit/moontlsfp/blob/main/examples/https/README.md) for TLS 1.2 and
 1.3, comparing certificate-verified responses with observation off and on.
-These consumers use the checkout's integration sources and the extracted
+These consumers use the checkout's example sources and the extracted
 library. Dependencies such as moontls and MoonCap must be available.
 The optional client and TShark comparisons run separately.
 

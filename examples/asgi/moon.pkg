@@ -1,0 +1,21 @@
+import {
+  "example/moontlsfp-asgi/guard",
+  "example/moontlsfp-asgi/internal/transport",
+  "pangbit/moontlsfp" @fp,
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+  "moonbitstack/mooncred/x509",
+  "moonbitstack/mooncrypt/sign/ed25519",
+  "moonbitstack/moontls/tls",
+  "moonbitstack/moonhttp/header",
+  "moonbitstack/moonhttp/http1",
+  "moonbitstack/moonhttp/http2",
+  "moonbitstack/moonasgi",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "native"

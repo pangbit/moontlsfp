@@ -1,4 +1,4 @@
-"""Compare real clients using integration examples built against the same library ZIP."""
+"""Compare real clients using the HTTPS and PCAP examples built against the same library ZIP."""
 
 import argparse
 import base64
