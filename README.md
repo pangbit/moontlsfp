@@ -72,6 +72,12 @@ pub async fn observe_handshake(
 if more bytes were needed and preserves any earlier result. Check
 `conn.is_connected()` separately before exchanging application data.
 
+The observer returns `Rejected(LimitExceeded)` if the declared ClientHello
+body exceeds 256 KiB (262,144 bytes). The four-byte handshake header and TLS
+record headers are excluded. A non-handshake record at the start yields
+`NotClientHello`. One that interrupts a fragmented ClientHello yields
+`MalformedRecord`.
+
 ## Block a JA4 before ServerHello
 
 Call `allow_client` before creating the TLS server connection. Each peek

@@ -1,9 +1,12 @@
 ///|
 /// Invalid TLS identifiers or malformed fingerprint-relevant extension data.
-#derive(Debug)
+#derive(Eq, Debug)
 pub suberror FingerprintError {
+  /// An extension type is out of range, repeated, or has malformed data.
   InvalidExtension(Int32)
+  /// A cipher suite ID is outside the unsigned 16-bit range.
   InvalidCipherSuite(Int32)
+  /// The ClientHello legacy version is outside the unsigned 16-bit range.
   InvalidVersion(Int32)
 }
 
@@ -11,9 +14,13 @@ pub suberror FingerprintError {
 /// Client-side TLS-over-TCP fingerprints and their canonical inputs.
 #derive(Eq, Debug)
 pub(all) struct Fingerprints {
+  /// Lowercase hexadecimal MD5 digest of `ja3_raw`.
   ja3 : String
+  /// JA3 input with identifiers in wire order.
   ja3_raw : String
+  /// JA4 prefix and the two truncated hash fields.
   ja4 : String
+  /// JA4 prefix and the unhashed cipher and extension inputs.
   ja4_raw : String
 }
 
@@ -50,7 +57,7 @@ fn hex_codes(values : Array[Int32]) -> String {
 ///|
 fn hex_bytes(value : Bytes, count : Int32) -> String {
   let b = StringBuilder()
-  for i = 0; i < count; i = i + 1 {
+  for i in 0..<count {
     let n = value[i].to_int()
     b.write_char(hex_digit(n >> 4))
     b.write_char(hex_digit(n & 15))
@@ -157,8 +164,26 @@ fn count2(count : Int32) -> String {
 
 ///|
 /// Compute the TCP-client profile from a parsed moontls ClientHello.
+/// A fingerprint alone cannot establish client identity.
 /// Manually supplied identifiers must fit in 16 bits and extension types must be unique.
-/// Values describe a visible handshake, not client identity.
+/// JA4 uses the highest non-GREASE value in `supported_versions`. An unknown
+/// maximum or a GREASE-only list yields `00`. Only an absent extension falls
+/// back to `hello.version`.
+///
+/// ```mbt check
+/// test {
+///   let hello : @msg.Hello = {
+///     version: 0x0303,
+///     random: Bytes::make(32, b'\x00'),
+///     session_id: b"",
+///     cookie: b"",
+///     suites: [0x009c],
+///     compression: b"\x00",
+///     extensions: [],
+///   }
+///   assert_eq(@moontlsfp.fingerprint(hello).ja4_raw, "t12i010000_009c_")
+/// }
+/// ```
 pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
   guard hello.version is (0..<=0xffff) else {
     raise InvalidVersion(hello.version)
@@ -215,7 +240,19 @@ pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
 
 ///|
 /// Decode a complete TLS ClientHello handshake body, without record or
-/// handshake headers. Return None when the body is structurally invalid.
+/// handshake headers. Return `None` if moontls cannot decode the body.
+/// Fingerprint validation errors propagate as `FingerprintError`.
+///
+/// ```mbt check
+/// test {
+///   let body = b"\x03\x03" +
+///     Bytes::make(32, b'\x00') +
+///     b"\x00\x00\x02\x00\x9c\x01\x00\x00\x00"
+///   let result = @moontlsfp.scan_client_hello_body(body[:])
+///   assert_eq(result.map(f => f.ja3_raw), Some("771,156,,,"))
+///   assert_eq(@moontlsfp.scan_client_hello_body(body[:2]), None)
+/// }
+/// ```
 pub fn scan_client_hello_body(
   body : BytesView,
 ) -> Fingerprints? raise FingerprintError {

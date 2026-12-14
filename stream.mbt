@@ -1,9 +1,15 @@
 ///|
+const MAX_CLIENT_HELLO_BODY_SIZE : Int32 = 256 * 1024
+
+///|
 /// Outcome of inspecting the beginning of a client-to-server TLS-over-TCP stream.
 #derive(Eq, Debug)
 pub(all) enum Observation {
+  /// Feed more bytes or call `finish()` at EOF.
   NeedMore
+  /// The first ClientHello and its final TLS record are complete.
   Found(Fingerprints)
+  /// Observation stopped without a fingerprint.
   Rejected(StreamFailure)
 }
 
@@ -11,16 +17,23 @@ pub(all) enum Observation {
 /// Reasons a stream did not yield a fingerprint.
 #derive(Eq, Debug)
 pub(all) enum StreamFailure {
+  /// The first record is not a handshake or the first message is not a ClientHello.
   NotClientHello
+  /// A record header is invalid or another record type interrupted the ClientHello.
   MalformedRecord
+  /// The complete ClientHello body failed decoding or fingerprint validation.
   MalformedHello
+  /// The declared ClientHello body exceeds 256 KiB, excluding the handshake header.
   LimitExceeded
+  /// Input ended before the first ClientHello and its final record were complete.
   Truncated
 }
 
 ///|
 /// Incremental observer for the first visible ClientHello only.
 /// Feed ordered, deduplicated TCP payload from a single connection and direction.
+/// The declared body may contain at most 256 KiB (262,144 bytes). The four-byte
+/// handshake header and TLS record headers do not count toward this limit.
 pub struct ClientHelloStream {
   priv header : Array[Byte]
   priv mut hello : Buffer
@@ -30,6 +43,16 @@ pub struct ClientHelloStream {
 }
 
 ///|
+/// Start at the first TLS record header of a new connection.
+///
+/// ```mbt check
+/// test {
+///   let stream = @moontlsfp.ClientHelloStream::new()
+///   assert_eq(stream.push(b"\x16\x03"[:]), NeedMore)
+///   assert_eq(stream.push(b"\x01\x00\x01\x01"[:]), NeedMore)
+///   assert_eq(stream.finish(), Rejected(Truncated))
+/// }
+/// ```
 pub fn ClientHelloStream::new() -> ClientHelloStream {
   {
     header: [],
@@ -80,7 +103,12 @@ pub fn ClientHelloStream::push(
         let len = self.header[3].to_int() * 256 + self.header[4].to_int()
         self.header.clear()
         if ty != 22 {
-          return self.set_terminal(Rejected(NotClientHello))
+          let reason = if self.hello.is_empty() {
+            NotClientHello
+          } else {
+            MalformedRecord
+          }
+          return self.set_terminal(Rejected(reason))
         }
         if version < 0x0300 || version > 0x0303 || len == 0 || len > 16384 {
           return self.set_terminal(Rejected(MalformedRecord))
@@ -104,7 +132,7 @@ pub fn ClientHelloStream::push(
       let len = (header[1].to_int() << 16) |
         (header[2].to_int() << 8) |
         header[3].to_int()
-      if len > 262144 {
+      if len > MAX_CLIENT_HELLO_BODY_SIZE {
         return self.set_terminal(Rejected(LimitExceeded))
       }
       self.hello_size = len + 4

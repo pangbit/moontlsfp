@@ -12,7 +12,7 @@ pub fn fingerprint(@msg.Hello) -> Fingerprints raise FingerprintError
 pub fn scan_client_hello_body(BytesView) -> Fingerprints? raise FingerprintError
 
 // Errors
-#derive(@debug.Debug)
+#derive(Eq, @debug.Debug)
 pub suberror FingerprintError {
   InvalidExtension(Int32)
   InvalidCipherSuite(Int32)

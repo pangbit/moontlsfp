@@ -69,6 +69,11 @@ pub async fn observe_handshake(
 到达 EOF 时，如果数据不足，`finish()` 返回 `Rejected(Truncated)`，已有的结果则保持不变。
 收发应用数据前，另行检查 `conn.is_connected()` 确认握手是否完成。
 
+如果 ClientHello 声明的消息体长度超过 256 KiB（262,144 字节），观察器立即返回
+`Rejected(LimitExceeded)`。四字节握手头和各条 TLS 记录头都不计入上限。
+首条记录为非握手类型时，拒绝原因为 `NotClientHello`。如果非握手记录打断了
+正在接收的 ClientHello 分片，拒绝原因为 `MalformedRecord`。
+
 ## 在 ServerHello 之前按 JA4 拦截
 
 在创建 TLS 服务端连接前调用 `allow_client`。每次预读都包含先前的字节，

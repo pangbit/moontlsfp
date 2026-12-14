@@ -52,6 +52,32 @@ result. It waits for the end of the record containing the first ClientHello
 and ignores any later messages. Call `finish()` at EOF to distinguish an
 incomplete stream from a pending read.
 
+The observer reports `NotClientHello` if the first record is not a
+handshake or the first handshake message has another type. Once the
+ClientHello type byte arrives, a non-handshake record interrupts the
+message and yields `MalformedRecord`, even if the handshake header is
+still incomplete. See [RFC 9846 §5.1](https://www.rfc-editor.org/rfc/rfc9846.html#section-5.1).
+
+The stream accepts a declared ClientHello body length of up to 256 KiB
+(262,144 bytes), excluding the four-byte handshake header and all record
+headers. A larger declaration yields `LimitExceeded` as soon as the handshake
+header is complete. The separate 16 KiB limit applies to each TLS plaintext
+record payload.
+
+## JA4 version selection
+
+Following the [FoxIO JA4 definition](https://github.com/FoxIO-LLC/ja4/blob/93219487700bbdb8fb8baea2c328fd8572a0e976/technical_details/JA4.md#tls-and-dtls-version),
+the observer takes the highest non-GREASE value in `supported_versions`
+before mapping it to a JA4 code. Only an absent extension selects the
+ClientHello legacy version. For example, `0x0304` and `0x7f1c` together yield
+`t00` in either order because the higher value is unknown.
+
+If every offered version is GREASE or the highest non-GREASE value is
+zero, this library produces `t00`, consistent with the
+[FoxIO Zeek implementation](https://github.com/FoxIO-LLC/ja4/blob/93219487700bbdb8fb8baea2c328fd8572a0e976/zeek/scripts/fingerprints/ja4/helpers.zeek#L105-L120).
+[TShark 4.6.9](https://github.com/wireshark/wireshark/blob/2d548b197c7582332f143c15259e1650aff7cc26/epan/dissectors/packet-tls-utils.c#L10043-L10050)
+falls back to the legacy version in these cases, giving `t12` for `0x0303`.
+
 ## Package and CI checks
 
 Run the tools from a trusted Git checkout. The Mooncakes ZIP contains
