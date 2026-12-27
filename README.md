@@ -222,14 +222,14 @@ to its absolute path.
 
 ```sh
 moon package
-archive="$PWD/_build/publish/pangbit-moontlsfp-0.1.0.zip"
+archive="$PWD/_build/publish/pangbit-moontlsfp-0.2.0.zip"
 python3 tools/check_package.py --archive "$archive"
 python3 tools/demo.py https --archive "$archive"
 python3 tools/demo.py pcap --raw --archive "$archive"
 python3 tools/check_pcap.py --archive "$archive"
 ```
 
-Each `--archive` command checks all 12 files byte for byte against the
+Each `--archive` command checks all 13 files byte for byte against the
 checkout. The [package check](https://github.com/pangbit/moontlsfp/blob/main/tools/check_package.py) runs the
 public API tests in a separate consumer on native, wasm-gc and js. It then
 runs `basic` and tests and runs `stream` and `asgi` against the extracted library.

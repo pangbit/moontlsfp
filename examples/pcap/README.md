@@ -86,13 +86,13 @@ python3 tools/check_pcap.py --tshark /path/to/tshark
 ## Run against a specific ZIP
 
 Both `demo.py pcap` and `check_pcap.py` accept
-`--archive /path/to/pangbit-moontlsfp-0.1.0.zip`. To see how isolation
+`--archive /path/to/pangbit-moontlsfp-0.2.0.zip`. To see how isolation
 works, unpack a local candidate manually. Copy only the consumer sources
 so its original workspace cannot resolve the library from the checkout.
 
 ```sh
 moon package
-archive="$PWD/_build/publish/pangbit-moontlsfp-0.1.0.zip"
+archive="$PWD/_build/publish/pangbit-moontlsfp-0.2.0.zip"
 work="$(mktemp -d)"
 python3 -m zipfile -e "$archive" "$work/sdk"
 python3 tools/demo.py fixture "$work/hello.pcap"

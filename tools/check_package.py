@@ -15,6 +15,7 @@ RELEASE_FILES = {
     "moontlsfp.mbt", "stream.mbt", "moontlsfp_test.mbt",
     "moontlsfp_bench_test.mbt",
     "LICENSE", "README.md", "README.zh-CN.md", "CONTRIBUTING.md",
+    "CHANGELOG.md",
     "docs/compatibility.md",
 }
 IGNORE_LOCAL = shutil.ignore_patterns("_build", ".mooncakes", "moon.work")

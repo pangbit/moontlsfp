@@ -207,14 +207,14 @@ ja4=t12i010000_dc2b145ead28_000000000000
 
 ```sh
 moon package
-archive="$PWD/_build/publish/pangbit-moontlsfp-0.1.0.zip"
+archive="$PWD/_build/publish/pangbit-moontlsfp-0.2.0.zip"
 python3 tools/check_package.py --archive "$archive"
 python3 tools/demo.py https --archive "$archive"
 python3 tools/demo.py pcap --raw --archive "$archive"
 python3 tools/check_pcap.py --archive "$archive"
 ```
 
-每条带 `--archive` 的命令都会核对 ZIP 中的 12 个文件，逐字节比对本地源码。
+每条带 `--archive` 的命令都会核对 ZIP 中的 13 个文件，逐字节比对本地源码。
 [包验证脚本](https://github.com/pangbit/moontlsfp/blob/main/tools/check_package.py) 在独立下游模块中分别用
 native、wasm-gc 和 js 运行公开 API 测试，再用解压出的库运行 `basic`、
 测试并运行 `stream` 和 `asgi`。验证范围及限制见[兼容性说明](docs/compatibility.md)。

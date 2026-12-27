@@ -1,6 +1,6 @@
 # Compatibility and independent verification
 
-The intended initial release is limited to the visible ClientHello for TLS
+This library is limited to the visible ClientHello for TLS
 over TCP. It does not implement TLS itself, infer client identity, control
 connections, or recover encrypted inner handshakes. JA3 and JA4 are
 fingerprint definitions, not IETF TLS protocol standards.
@@ -27,7 +27,7 @@ For manually constructed Hello values, `fingerprint` checks the version,
 cipher suite IDs and extension types against the 16-bit wire range.
 Out-of-range values raise `InvalidVersion`, `InvalidCipherSuite` or
 `InvalidExtension` with the offending value. Callers matching every
-`FingerprintError` variant should handle the two new cases.
+`FingerprintError` variant should handle all three cases.
 
 Duplicate extension types, including GREASE types, raise `InvalidExtension`.
 The body decoder delegates structural checks to moontls and returns `None`
@@ -117,8 +117,9 @@ callers read fields directly while future read-only additions stay compatible.
 ## Package and CI checks
 
 Run the tools from a trusted Git checkout. The Mooncakes ZIP contains
-12 files, covering the module and package manifests, library sources,
-black-box tests, benchmarks, generated interface, license and documentation.
+13 files, covering the module and package manifests, library sources,
+black-box tests, benchmarks, generated interface, license, changelog and
+documentation.
 The five standalone native modules in `examples/` and the launchers in
 `tools/` stay in the repository. See the [examples guide](https://github.com/pangbit/moontlsfp/blob/main/examples/README.md)
 or [中文示例导览](https://github.com/pangbit/moontlsfp/blob/main/examples/README.zh-CN.md)
@@ -183,8 +184,7 @@ matched across the live observer, MoonCap and TShark. The replay files
 contained reconstructed test traffic and are excluded from the package.
 
 The independent checks below complement these locally generated inputs.
-A GitHub Actions run, a fresh install from Mooncakes after publication
-and external acceptance are separate milestones.
+Re-verify GitHub Actions and a fresh install from Mooncakes on each release.
 
 ## Pinned TShark comparison
 
