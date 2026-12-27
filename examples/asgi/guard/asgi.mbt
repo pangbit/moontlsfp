@@ -1,4 +1,19 @@
 ///|
+/// Connection fingerprint read from the server's `tls.fingerprint` ASGI scope
+/// extension.
+#derive(Eq, Debug)
+pub struct TlsFingerprint {
+  ja3 : String
+  ja3_raw : String
+  ja3n : String
+  ja3n_raw : String
+  ja4 : String
+  ja4_raw : String
+  ja4_o : String
+  ja4_ro : String
+}
+
+///|
 /// The custom extension belongs to this request alone. Never reuse its mutable
 /// JSON map across keep-alive requests or concurrent streams.
 fn extensions(observed : @fp.Fingerprints?) -> @moonasgi.Extensions {
@@ -6,25 +21,33 @@ fn extensions(observed : @fp.Fingerprints?) -> @moonasgi.Extensions {
   guard observed is Some(f) else { return ext }
   ext.enable("tls.fingerprint", value={
     "ja3": f.ja3,
-    "ja4": f.ja4,
     "ja3_raw": f.ja3_raw,
+    "ja3n": f.ja3n,
+    "ja3n_raw": f.ja3n_raw,
+    "ja4": f.ja4,
     "ja4_raw": f.ja4_raw,
+    "ja4_o": f.ja4_o,
+    "ja4_ro": f.ja4_ro,
   })
 }
 
 ///|
 /// Read server observations only. A fail-open connection can have no extension.
-pub fn fingerprint(scope : @moonasgi.HttpScope) -> @fp.Fingerprints? {
+pub fn fingerprint(scope : @moonasgi.HttpScope) -> TlsFingerprint? {
   match scope.extensions.get("tls.fingerprint") {
     Some(
       {
         "ja3": String(ja3),
-        "ja4": String(ja4),
         "ja3_raw": String(ja3_raw),
+        "ja3n": String(ja3n),
+        "ja3n_raw": String(ja3n_raw),
+        "ja4": String(ja4),
         "ja4_raw": String(ja4_raw),
+        "ja4_o": String(ja4_o),
+        "ja4_ro": String(ja4_ro),
         ..
       },
-    ) => Some({ ja3, ja4, ja3_raw, ja4_raw, })
+    ) => Some({ ja3, ja3_raw, ja3n, ja3n_raw, ja4, ja4_raw, ja4_o, ja4_ro, })
     _ => None
   }
 }
@@ -78,7 +101,14 @@ fn request_headers(fields : Array[@header.Header]) -> Array[(String, String)] {
   for field in fields {
     let (name, value) = field.ascii()
     match name.to_lower() {
-      "x-tls-ja3" | "x-tls-ja4" | "x-tls-ja3-raw" | "x-tls-ja4-raw" => continue
+      "x-tls-ja3"
+      | "x-tls-ja3-raw"
+      | "x-tls-ja3n"
+      | "x-tls-ja3n-raw"
+      | "x-tls-ja4"
+      | "x-tls-ja4-raw"
+      | "x-tls-ja4-o"
+      | "x-tls-ja4-ro" => continue
       key => headers.push((key, value))
     }
   }

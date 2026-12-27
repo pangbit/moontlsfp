@@ -2,10 +2,14 @@
 
 [简体中文](README.zh-CN.md)
 
-Compute JA3 and JA4 for the first visible TLS ClientHello on a TCP connection.
-`pangbit/moontlsfp` runs on **native**, **wasm-gc** and **js**. It performs
-no I/O. You supply the bytes or a parsed ClientHello and get `ja3`, `ja4`
-and their canonical inputs, `ja3_raw` and `ja4_raw`.
+Compute JA3, JA3N, JA4 and JA4_o for the first visible TLS ClientHello on a TCP
+connection. `pangbit/moontlsfp` runs on **native**, **wasm-gc** and **js**. It
+performs no I/O. You supply the bytes or a parsed ClientHello and get `ja3`,
+`ja3n`, `ja4`, `ja4_o` and their canonical inputs: `ja3_raw`, `ja3n_raw`,
+`ja4_raw` and `ja4_ro`. `ja3n` sorts non-GREASE extension IDs numerically to
+stay stable across extension permutation, while `ja4_o` and `ja4_ro` keep
+original wire order including SNI (`0000`) and ALPN (`0010`). `Fingerprints`
+fields are read-only.
 
 ## Install
 

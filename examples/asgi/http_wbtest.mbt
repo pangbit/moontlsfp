@@ -48,14 +48,18 @@ async test "verified extension survives spoofing and is fresh per request on bot
       @header.Header::of("x-tls-ja4", "forged"),
       @header.Header::of("x-tls-ja4", "duplicate"),
       @header.Header::of("x-tls-ja3-raw", "forged"),
+      @header.Header::of("x-tls-ja3n", "forged"),
+      @header.Header::of("x-tls-ja3n-raw", "forged"),
       @header.Header::of("x-tls-ja4-raw", "forged"),
+      @header.Header::of("x-tls-ja4-o", "forged"),
+      @header.Header::of("x-tls-ja4-ro", "forged"),
     ]
     if alpn == ["http/1.1"] {
       // Uppercase names are a protocol error on HTTP/2.
       fake.push(@header.Header::of("X-TLS-JA4", "forged"))
       fake.push(@header.Header::of("X-Tls-Ja3-Raw", "forged"))
     }
-    let seen : Array[@fp.Fingerprints] = []
+    let seen : Array[@guard.TlsFingerprint] = []
     let app : @moonasgi.AsgiApp = (scope, receive, send) => {
       guard scope is Http(http) && @guard.fingerprint(http) is Some(f) else {
         fail("missing extension")
@@ -89,7 +93,17 @@ async test "verified extension survives spoofing and is fresh per request on bot
       app~,
     )
     guard result is Some(pages) else { fail("unexpected denial") }
-    assert_eq(seen, [f, f])
+    assert_eq(seen.length(), 2)
+    for item in seen {
+      assert_eq(item.ja3, f.ja3)
+      assert_eq(item.ja3_raw, f.ja3_raw)
+      assert_eq(item.ja3n, f.ja3n)
+      assert_eq(item.ja3n_raw, f.ja3n_raw)
+      assert_eq(item.ja4, f.ja4)
+      assert_eq(item.ja4_raw, f.ja4_raw)
+      assert_eq(item.ja4_o, f.ja4_o)
+      assert_eq(item.ja4_ro, f.ja4_ro)
+    }
     let forbidden : ResultPage = { status: 403, body: "Forbidden", }
     assert_eq(pages, [allowed(f), forbidden, forbidden, allowed(f)])
   }

@@ -96,6 +96,24 @@ zero, this library produces `t00`, consistent with the
 [TShark 4.6.9](https://github.com/wireshark/wireshark/blob/2d548b197c7582332f143c15259e1650aff7cc26/epan/dissectors/packet-tls-utils.c#L10043-L10050)
 falls back to the legacy version in these cases, giving `t12` for `0x0303`.
 
+## JA3N and original-order JA4
+
+`ja3n` and `ja3n_raw` follow JA3's five decimal fields and GREASE omission,
+except that the non-GREASE extension IDs are sorted numerically in ascending
+order. The version, cipher suites, supported groups and EC point formats remain
+in wire order.
+
+`ja4_o` and `ja4_ro` follow the original-order (`-o`) output in the
+[FoxIO JA4 definition](https://github.com/FoxIO-LLC/ja4/blob/93219487700bbdb8fb8baea2c328fd8572a0e976/technical_details/JA4.md#raw-output).
+They keep the original wire order for cipher suites and extensions, omit
+GREASE, retain SNI (`0000`) and ALPN (`0010`) in the extension list, and
+append non-GREASE signature algorithms in wire order after `_` (omitting `_`
+when there are none). Empty cipher or extension inputs hash to `000000000000`,
+matching sorted JA4.
+
+`Fingerprints` is a read-only `pub struct` (rather than `pub(all) struct`) so
+callers read fields directly while future read-only additions stay compatible.
+
 ## Package and CI checks
 
 Run the tools from a trusted Git checkout. The Mooncakes ZIP contains

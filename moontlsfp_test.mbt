@@ -58,7 +58,20 @@ test "published FoxIO JA4 worked example" {
   )
   let direct = @moontlsfp.fingerprint(h)
   assert_eq(direct.ja4, "t13d1516h2_8daaf6152771_e5627efa2ab1")
-  assert_true(direct.ja4_raw.contains("0005,000a,000b,000d"))
+  assert_eq(
+    direct.ja4_raw,
+    "t13d1516h2_002f,0035,009c,009d,1301,1302,1303,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0012,0015,0017,001b,0023,002b,002d,0033,4469,ff01_0403,0804,0401,0503,0805,0501,0806,0601",
+  )
+  assert_eq(direct.ja4_o, "t13d1516h2_acb858a92679_18f69afefd3d")
+  assert_eq(
+    direct.ja4_ro,
+    "t13d1516h2_1301,1302,1303,c02b,c02f,c02c,c030,cca9,cca8,c013,c014,009c,009d,002f,0035_001b,0000,0033,0010,4469,0017,002d,000d,0005,0023,0012,002b,ff01,000b,000a,0015_0403,0804,0401,0503,0805,0501,0806,0601",
+  )
+  assert_eq(
+    direct.ja3n_raw,
+    "771,4865-4866-4867-49195-49199-49196-49200-52393-52392-49171-49172-156-157-47-53,0-5-10-11-13-16-18-21-23-27-35-43-45-51-17513-65281,29,0",
+  )
+  assert_eq(direct.ja3n, "7a76de4472cb10972bf632e8feabb8a1")
 }
 
 ///|
@@ -201,7 +214,9 @@ test "JA4 sorting leaves caller arrays and JA3 wire order intact" {
   ])
   let f = @moontlsfp.fingerprint(h)
   assert_eq(f.ja3_raw, "771,4866-4865,43-11,,0")
+  assert_eq(f.ja3n_raw, "771,4866-4865,11-43,,0")
   assert_eq(f.ja4_raw, "t13i020200_1301,1302_000b,002b")
+  assert_eq(f.ja4_ro, "t13i020200_1302,1301_002b,000b")
   assert_eq(@moontlsfp.fingerprint(h), f)
   assert_eq(h.suites, [0x1302, 0x1301])
 }
@@ -581,4 +596,82 @@ test "a custom body limit applies to the declared length" {
 ///|
 test "panic a negative body limit aborts" {
   ignore(@moontlsfp.ClientHelloStream::new(max_body_size=-1))
+}
+
+///|
+test "JA3N sorts extensions numerically while keeping other fields in wire order" {
+  let h1 = hello([0x1301, 0x1a1a, 0x1302], [
+    extension(51, b""),
+    extension(10, b"\x00\x04\x00\x1d\x00\x17"),
+    extension(0x0a0a, b""),
+    extension(5, b""),
+    extension(65281, b""),
+    extension(0, b""),
+    extension(16, b"\x00\x03\x02h2"),
+  ])
+  let f1 = @moontlsfp.fingerprint(h1)
+  assert_eq(f1.ja3n_raw, "771,4865-4866,0-5-10-16-51-65281,29-23,")
+  assert_eq(f1.ja3n, "1855cd564a04c597af3236d67cfd7b27")
+  let h2 = hello([0x1301, 0x1302], [
+    extension(0, b""),
+    extension(5, b""),
+    extension(10, b"\x00\x04\x00\x1d\x00\x17"),
+    extension(16, b"\x00\x03\x02h2"),
+    extension(51, b""),
+    extension(65281, b""),
+  ])
+  let f2 = @moontlsfp.fingerprint(h2)
+  assert_not_eq(f2.ja3, f1.ja3)
+  assert_eq(f2.ja3n, f1.ja3n)
+  assert_eq(f2.ja3n_raw, f1.ja3n_raw)
+  assert_eq(f2.ja3n, f2.ja3)
+  assert_eq(f2.ja3n_raw, f2.ja3_raw)
+  let h3 = hello([0x1302, 0x1301], h1.extensions)
+  let f3 = @moontlsfp.fingerprint(h3)
+  assert_not_eq(f3.ja3n, f1.ja3n)
+  assert_eq(f3.ja4, f1.ja4)
+  let h4 = hello([0x1301, 0x1302], [
+    extension(51, b""),
+    extension(10, b"\x00\x04\x00\x17\x00\x1d"),
+    extension(5, b""),
+    extension(65281, b""),
+    extension(0, b""),
+    extension(16, b"\x00\x03\x02h2"),
+  ])
+  assert_not_eq(@moontlsfp.fingerprint(h4).ja3n, f1.ja3n)
+  let empty = @moontlsfp.fingerprint(hello([0x1301], []))
+  assert_eq(empty.ja3n, empty.ja3)
+  assert_eq(empty.ja3n_raw, empty.ja3_raw)
+}
+
+///|
+test "JA4_o and JA4_ro retain wire order including SNI and ALPN" {
+  let h1 = hello([0x1302, 0x2a2a, 0x1301], [
+    extension(0x0a0a, b""),
+    extension(0, b""),
+    extension(16, b"\x00\x03\x02h2"),
+  ])
+  let f1 = @moontlsfp.fingerprint(h1)
+  assert_eq(f1.ja4, "t12d0202h2_62ed6f6ca7ad_000000000000")
+  assert_eq(f1.ja4_raw, "t12d0202h2_1301,1302_")
+  assert_eq(f1.ja4_o, "t12d0202h2_dab8922e3c39_a2cf1a00988d")
+  assert_eq(f1.ja4_ro, "t12d0202h2_1302,1301_0000,0010")
+  let h2 = hello([0x1302, 0x1301], [
+    extension(16, b"\x00\x03\x02h2"),
+    extension(0, b""),
+  ])
+  let f2 = @moontlsfp.fingerprint(h2)
+  assert_eq(f2.ja4, f1.ja4)
+  assert_eq(f2.ja4_raw, f1.ja4_raw)
+  assert_eq(f2.ja4_o, "t12d0202h2_dab8922e3c39_3a8af68509fa")
+  assert_eq(f2.ja4_ro, "t12d0202h2_1302,1301_0010,0000")
+  let grease = @moontlsfp.fingerprint(hello([0x1a1a], [extension(0x0a0a, b"")]))
+  assert_eq(grease.ja4, "t12i000000_000000000000_000000000000")
+  assert_eq(grease.ja4_o, grease.ja4)
+  assert_eq(grease.ja4_ro, grease.ja4_raw)
+  let grease_sig = @moontlsfp.fingerprint(
+    hello([0x1301], [extension(13, b"\x00\x02\x0a\x0a")]),
+  )
+  assert_eq(grease_sig.ja4_raw, "t12i010100_1301_000d")
+  assert_eq(grease_sig.ja4_ro, "t12i010100_1301_000d")
 }

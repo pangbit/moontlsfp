@@ -61,13 +61,15 @@ six lines show the three HTTP results for `http/1.1` and again for `h2`.
    `http/1.1`. Negotiated `h2` uses [HTTP/2 streams](guard/http2.mbt).
    HTTP/1.1 and absent ALPN use [HTTP/1 keep-alive](guard/http1.mbt).
 4. [The ASGI adapter](guard/asgi.mbt) removes **all** instances of
-   `x-tls-ja3`, `x-tls-ja4`, `x-tls-ja3-raw` and `x-tls-ja4-raw` without
-   regard to case. HTTP/2 itself rejects uppercase names
+   `x-tls-ja3`, `x-tls-ja3-raw`, `x-tls-ja3n`, `x-tls-ja3n-raw`, `x-tls-ja4`,
+   `x-tls-ja4-raw`, `x-tls-ja4-o` and `x-tls-ja4-ro` without regard to case.
+   HTTP/2 itself rejects uppercase names
    ([RFC 9113 §8.2.1](https://www.rfc-editor.org/rfc/rfc9113.html#section-8.2.1)).
    Each request gets a fresh `HttpScope.extensions` entry named
-   `tls.fingerprint`, a JSON object with `ja3`, `ja4`, `ja3_raw` and
-   `ja4_raw`. Both the middleware and the inner `@moonasgi.AsgiApp` read it
-   with `@guard.fingerprint(http)`. There is no trusted-header fallback.
+   `tls.fingerprint`, a JSON object with `ja3`, `ja3_raw`, `ja3n`, `ja3n_raw`,
+   `ja4`, `ja4_raw`, `ja4_o` and `ja4_ro`. Both the middleware and the inner
+   `@moonasgi.AsgiApp` read it with `@guard.fingerprint(http)`. There is no
+   trusted-header fallback.
 5. The middleware evaluates the [HTTP rules](guard/policy.mbt) in order.
    The first match sends the configured status and reason. Otherwise the
    demo app returns the two fingerprints. Each HTTP/2 stream has an

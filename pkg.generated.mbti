@@ -31,11 +31,15 @@ pub fn ClientHelloStream::new(max_body_size? : Int32) -> Self
 pub fn ClientHelloStream::push(Self, BytesView) -> Observation
 
 #derive(Eq, @debug.Debug)
-pub(all) struct Fingerprints {
+pub struct Fingerprints {
   ja3 : String
   ja3_raw : String
+  ja3n : String
+  ja3n_raw : String
   ja4 : String
   ja4_raw : String
+  ja4_o : String
+  ja4_ro : String
 }
 
 #derive(Eq, @debug.Debug)

@@ -13,15 +13,24 @@ pub suberror FingerprintError {
 ///|
 /// Client-side TLS-over-TCP fingerprints and their canonical inputs.
 #derive(Eq, Debug)
-pub(all) struct Fingerprints {
+pub struct Fingerprints {
   /// Lowercase hexadecimal MD5 digest of `ja3_raw`.
   ja3 : String
   /// JA3 input with identifiers in wire order.
   ja3_raw : String
-  /// JA4 prefix and the two truncated hash fields.
+  /// Lowercase hexadecimal MD5 digest of `ja3n_raw`.
+  ja3n : String
+  /// JA3N input with non-GREASE extension IDs sorted numerically.
+  ja3n_raw : String
+  /// JA4 prefix and the two truncated hash fields (sorted ciphers and extensions).
   ja4 : String
-  /// JA4 prefix and the unhashed cipher and extension inputs.
+  /// JA4_r: JA4 prefix and the unhashed sorted cipher and extension inputs.
   ja4_raw : String
+  /// JA4_o: JA4 prefix and the two truncated hash fields in original wire order.
+  ja4_o : String
+  /// JA4_ro: JA4 prefix and the unhashed original-order cipher and extension
+  /// inputs, including SNI (`0000`) and ALPN (`0010`).
+  ja4_ro : String
 }
 
 ///|
@@ -206,12 +215,16 @@ pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
   }
   let groups = kept(codes(extensions, 10, 2, 2))
   let points = codes(extensions, 11, 1, 1)
+  let ver_dec = hello.version.to_string()
+  let suites_dec = suite_ids.map(v => v.to_string()).join("-")
+  let groups_dec = groups.map(v => v.to_string()).join("-")
+  let points_dec = points.map(v => v.to_string()).join("-")
   let ja3_raw = [
-    hello.version.to_string(),
-    suite_ids.map(v => v.to_string()).join("-"),
+    ver_dec,
+    suites_dec,
     extension_ids.map(v => v.to_string()).join("-"),
-    groups.map(v => v.to_string()).join("-"),
-    points.map(v => v.to_string()).join("-"),
+    groups_dec,
+    points_dec,
   ].join(",")
   let versions = codes(extensions, 43, 1, 2)
   let mut version = if versions.is_empty() { hello.version } else { 0 }
@@ -223,18 +236,40 @@ pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
   let sni = if extensions.contains(0) { "d" } else { "i" }
   let alpn = alpn_first(extensions.get(16))
   let prefix = "t\{version_name(version)}\{sni}\{count2(suite_ids.length())}\{count2(extension_ids.length())}\{alpn}"
+  let sig_raw = hex_codes(kept(codes(extensions, 13, 2, 2)))
+  let suite_orig_raw = hex_codes(suite_ids)
+  let ext_orig_raw = hex_codes(extension_ids)
+  let orig_hash_input = if sig_raw == "" {
+    ext_orig_raw
+  } else {
+    ext_orig_raw + "_" + sig_raw
+  }
+  extension_ids.sort()
+  let ja3n_raw = [
+    ver_dec,
+    suites_dec,
+    extension_ids.map(v => v.to_string()).join("-"),
+    groups_dec,
+    points_dec,
+  ].join(",")
   suite_ids.sort()
   extension_ids.retain(code => code != 0 && code != 16)
-  extension_ids.sort()
   let suite_raw = hex_codes(suite_ids)
   let ext_raw = hex_codes(extension_ids)
-  let sig_raw = hex_codes(kept(codes(extensions, 13, 2, 2)))
   let hash_input = if sig_raw == "" { ext_raw } else { ext_raw + "_" + sig_raw }
   {
     ja3: hex_bytes(@md5.hash(@utf8.encode(ja3_raw)[:]), 16),
     ja3_raw,
+    ja3n: hex_bytes(@md5.hash(@utf8.encode(ja3n_raw)[:]), 16),
+    ja3n_raw,
     ja4: prefix + "_" + short_sha(suite_raw) + "_" + short_sha(hash_input),
     ja4_raw: prefix + "_" + suite_raw + "_" + hash_input,
+    ja4_o: prefix +
+    "_" +
+    short_sha(suite_orig_raw) +
+    "_" +
+    short_sha(orig_hash_input),
+    ja4_ro: prefix + "_" + suite_orig_raw + "_" + orig_hash_input,
   }
 }
 

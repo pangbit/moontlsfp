@@ -186,7 +186,7 @@ fn Policy::denies(self : Policy, f : @fp.Fingerprints) -> Bool {
 fn HttpRule::matches(
   self : HttpRule,
   scope : @moonasgi.HttpScope,
-  f : @fp.Fingerprints,
+  f : TlsFingerprint,
 ) -> Bool {
   if self.path_prefix is Some(p) && !scope.path.has_prefix(p) {
     return false

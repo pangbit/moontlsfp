@@ -2,10 +2,12 @@
 
 [English](README.md)
 
-用 MoonBit 计算 TCP 连接中首条可见 TLS ClientHello 的 JA3 和 JA4。
+用 MoonBit 计算 TCP 连接中首条可见 TLS ClientHello 的 JA3、JA3N、JA4 和 JA4_o。
 `pangbit/moontlsfp` 支持 **native**、**wasm-gc** 和 **js**，库本身不做 I/O。
-传入字节或已解析的 ClientHello，即可取得 `ja3`、`ja4` 以及两者的计算原文
-`ja3_raw`、`ja4_raw`。
+传入字节或已解析的 ClientHello，即可取得 `ja3`、`ja3n`、`ja4`、`ja4_o` 以及
+各自的计算原文 `ja3_raw`、`ja3n_raw`、`ja4_raw`、`ja4_ro`。其中 `ja3n` 将非
+GREASE 扩展 ID 按数值升序排列，以应对扩展乱序；`ja4_o` 与 `ja4_ro` 保留原始
+字节顺序，并包含 SNI（`0000`）和 ALPN（`0010`）。`Fingerprints` 字段为只读。
 
 ## 安装
 
