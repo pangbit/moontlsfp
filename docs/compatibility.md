@@ -58,11 +58,29 @@ ClientHello type byte arrives, a non-handshake record interrupts the
 message and yields `MalformedRecord`, even if the handshake header is
 still incomplete. See [RFC 9846 §5.1](https://www.rfc-editor.org/rfc/rfc9846.html#section-5.1).
 
-The stream accepts a declared ClientHello body length of up to 256 KiB
-(262,144 bytes), excluding the four-byte handshake header and all record
-headers. A larger declaration yields `LimitExceeded` as soon as the handshake
-header is complete. The separate 16 KiB limit applies to each TLS plaintext
-record payload.
+By default the stream accepts a declared ClientHello body length of up to
+256 KiB (262,144 bytes), excluding the four-byte handshake header and all
+record headers. `ClientHelloStream::new(max_body_size=n)` replaces that limit
+with `n` bytes. Values above 16,777,215, the largest 24-bit length, disable
+the check, and a negative value aborts. A larger declaration yields
+`LimitExceeded` as soon as the handshake header is complete. The separate
+16 KiB limit applies to each TLS plaintext record payload.
+
+## Server name extraction
+
+`server_name` reads the `server_name` extension
+([RFC 6066 §3](https://www.rfc-editor.org/rfc/rfc6066.html#section-3)) and
+returns the single `host_name` entry exactly as sent. Entries of other name
+types are skipped. It returns `None` if the extension is absent or repeated,
+or if the list length does not match the data, the list or a name is empty, a
+name overruns the list, more than one `host_name` entry appears, or a host name
+contains a byte outside visible ASCII (0x21 to 0x7e). It does not check DNS
+label syntax, lowercase the name or strip a trailing dot. JA4 only checks
+whether the extension is present, so an unusable name still yields `d`.
+
+`ClientHelloStream::hello()` returns the decoded ClientHello only after
+`Found`. It returns `None` while input is pending and after every `Rejected`,
+including a body that decodes but fails fingerprint validation.
 
 ## JA4 version selection
 

@@ -23,7 +23,8 @@ pub(all) enum StreamFailure {
   MalformedRecord
   /// The complete ClientHello body failed decoding or fingerprint validation.
   MalformedHello
-  /// The declared ClientHello body exceeds 256 KiB, excluding the handshake header.
+  /// The declared ClientHello body exceeds the configured limit (256 KiB by
+  /// default), excluding the handshake header.
   LimitExceeded
   /// Input ended before the first ClientHello and its final record were complete.
   Truncated
@@ -32,18 +33,28 @@ pub(all) enum StreamFailure {
 ///|
 /// Incremental observer for the first visible ClientHello only.
 /// Feed ordered, deduplicated TCP payload from a single connection and direction.
-/// The declared body may contain at most 256 KiB (262,144 bytes). The four-byte
-/// handshake header and TLS record headers do not count toward this limit.
+/// By default the declared body may contain at most 256 KiB (262,144 bytes).
+/// The four-byte handshake header and TLS record headers do not count toward
+/// this limit.
 pub struct ClientHelloStream {
   priv header : Array[Byte]
   priv mut hello : Buffer
   priv mut record_remaining : Int32
   priv mut hello_size : Int32
   priv mut state : Observation
+  priv max_body_size : Int32
+  priv mut parsed : @msg.Hello?
 }
 
 ///|
 /// Start at the first TLS record header of a new connection.
+///
+/// `max_body_size` caps the declared ClientHello body length in bytes,
+/// excluding the handshake header. A larger declaration yields
+/// `Rejected(LimitExceeded)` as soon as the handshake header is complete.
+/// Lower it to bound per-connection memory on busy servers. The 24-bit
+/// length field cannot declare more than 16,777,215 bytes, so larger values
+/// disable the check. A negative value aborts.
 ///
 /// ```mbt check
 /// test {
@@ -51,16 +62,48 @@ pub struct ClientHelloStream {
 ///   assert_eq(stream.push(b"\x16\x03"[:]), NeedMore)
 ///   assert_eq(stream.push(b"\x01\x00\x01\x01"[:]), NeedMore)
 ///   assert_eq(stream.finish(), Rejected(Truncated))
+///   let small = @moontlsfp.ClientHelloStream::new(max_body_size=128)
+///   let header = b"\x16\x03\x01\x00\x04\x01\x00\x00\x81"
+///   assert_eq(small.push(header[:]), Rejected(LimitExceeded))
 /// }
 /// ```
-pub fn ClientHelloStream::new() -> ClientHelloStream {
+pub fn ClientHelloStream::new(
+  max_body_size~ : Int32 = MAX_CLIENT_HELLO_BODY_SIZE,
+) -> ClientHelloStream {
+  if max_body_size < 0 {
+    abort("ClientHelloStream::new: max_body_size must not be negative")
+  }
   {
     header: [],
     hello: Buffer(),
     record_remaining: 0,
     hello_size: 0,
     state: NeedMore,
+    max_body_size,
+    parsed: None,
   }
+}
+
+///|
+/// The decoded ClientHello after `Found`, otherwise `None`.
+/// Use it to read fields that fingerprints omit, such as the server name,
+/// the full ALPN list or the key share groups, without decoding the body again.
+/// The stream keeps the value until it is dropped.
+///
+/// ```mbt check
+/// test {
+///   let stream = @moontlsfp.ClientHelloStream::new()
+///   assert_eq(stream.hello(), None)
+///   let body = b"\x03\x03" +
+///     Bytes::make(32, b'\x00') +
+///     b"\x00\x00\x02\x00\x9c\x01\x00\x00\x00"
+///   let wire = b"\x16\x03\x01\x00\x2f\x01\x00\x00\x2b" + body
+///   guard stream.push(wire[:]) is Found(_) else { fail("expected Found") }
+///   assert_eq(stream.hello().map(h => h.suites), Some([0x009c]))
+/// }
+/// ```
+pub fn ClientHelloStream::hello(self : ClientHelloStream) -> @msg.Hello? {
+  self.parsed
 }
 
 ///|
@@ -132,7 +175,7 @@ pub fn ClientHelloStream::push(
       let len = (header[1].to_int() << 16) |
         (header[2].to_int() << 8) |
         header[3].to_int()
-      if len > MAX_CLIENT_HELLO_BODY_SIZE {
+      if len > self.max_body_size {
         return self.set_terminal(Rejected(LimitExceeded))
       }
       self.hello_size = len + 4
@@ -145,11 +188,16 @@ pub fn ClientHelloStream::push(
     self.record_remaining -= available
     if self.hello.length() == self.hello_size && self.record_remaining == 0 {
       let body = Bytes::from_array(self.hello.view()[4:])
-      let result = try scan_client_hello_body(body[:]) catch {
+      guard @msg.read_hello(body[:]) is Some(hello) else {
+        return self.set_terminal(Rejected(MalformedHello))
+      }
+      let result = try fingerprint(hello) catch {
         _ => Rejected(MalformedHello)
       } noraise {
-        Some(value) => Found(value)
-        None => Rejected(MalformedHello)
+        value => {
+          self.parsed = Some(hello)
+          Found(value)
+        }
       }
       return self.set_terminal(result)
     }

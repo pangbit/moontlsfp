@@ -11,6 +11,8 @@ pub fn fingerprint(@msg.Hello) -> Fingerprints raise FingerprintError
 
 pub fn scan_client_hello_body(BytesView) -> Fingerprints? raise FingerprintError
 
+pub fn server_name(@msg.Hello) -> String?
+
 // Errors
 #derive(Eq, @debug.Debug)
 pub suberror FingerprintError {
@@ -24,7 +26,8 @@ pub struct ClientHelloStream {
   // private fields
 }
 pub fn ClientHelloStream::finish(Self) -> Observation
-pub fn ClientHelloStream::new() -> Self
+pub fn ClientHelloStream::hello(Self) -> @msg.Hello?
+pub fn ClientHelloStream::new(max_body_size? : Int32) -> Self
 pub fn ClientHelloStream::push(Self, BytesView) -> Observation
 
 #derive(Eq, @debug.Debug)

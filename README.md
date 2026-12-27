@@ -21,10 +21,11 @@ import {
 }
 ```
 
-To use all three snippets together, run `moon add moonbitstack/moontls@0.10.1`
+To use all four snippets together, run `moon add moonbitstack/moontls@0.10.1`
 if your module doesn't already depend on moontls. Use the following imports
 in a native package. Keep only the imports your code uses. The socket
-examples use `@socket`, the handshake uses `@tls` and the typed input uses `@msg`.
+examples use `@socket`, the handshake uses `@tls`, the typed input uses `@msg`
+and the ALPN lookup uses `@ext`.
 
 ```moonbit
 import {
@@ -32,6 +33,7 @@ import {
   "moonbitlang/core/async/socket",
   "moonbitstack/moontls/tls",
   "moonbitstack/moontls/msg",
+  "moonbitstack/moontls/ext",
 }
 ```
 
@@ -74,7 +76,9 @@ if more bytes were needed and preserves any earlier result. Check
 
 The observer returns `Rejected(LimitExceeded)` if the declared ClientHello
 body exceeds 256 KiB (262,144 bytes). The four-byte handshake header and TLS
-record headers are excluded. A non-handshake record at the start yields
+record headers are excluded. To bound memory per connection, pass a lower
+limit such as `ClientHelloStream::new(max_body_size=16384)`; a negative value
+aborts. A non-handshake record at the start yields
 `NotClientHello`. One that interrupts a fragmented ClientHello yields
 `MalformedRecord`.
 
@@ -107,6 +111,31 @@ On `true`, start the normal handshake on the same socket. Its first read
 still starts at byte zero. On `false`, stop processing. The caller handles
 I/O errors, including early EOF, and sets the handshake timeout. Different
 clients can share a JA4, so a match alone cannot establish identity.
+
+## Read the server name and other ClientHello fields
+
+After `Found`, `observer.hello()` returns the decoded `@msg.Hello`, so
+you can log or match fields that the fingerprints omit without decoding the
+body again. `server_name` extracts the SNI host name and the moontls `@ext`
+readers handle the other extensions.
+
+```moonbit
+///|
+pub fn describe(observer : @fp.ClientHelloStream) -> String? {
+  guard observer.hello() is Some(hello) else { return None }
+  let sni = @fp.server_name(hello).unwrap_or("-")
+  let alpn = @ext.find(hello.extensions, Alpn)
+    .bind(e => @ext.read_protocols(e.data[:]))
+    .unwrap_or([])
+  Some("sni=\{sni} alpn=\{alpn.join(",")}")
+}
+```
+
+`hello()` stays `None` until `Found` and after any `Rejected`. `server_name`
+returns `None` if the extension is absent or malformed, including a name that
+is empty, repeated or outside visible ASCII (0x21 to 0x7e). The name is returned as sent, so
+compare it case-insensitively. Like JA4, it is chosen by the client and does not
+prove which server the client really wants.
 
 ## Use a parsed Hello or a complete body
 

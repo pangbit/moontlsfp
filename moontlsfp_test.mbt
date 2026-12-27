@@ -418,3 +418,167 @@ test "JA4 uses hexadecimal endpoint digits when ALPN starts with a space" {
   assert_true(f.ja4_raw.has_prefix("t12i010121_"))
   assert_true(f.ja4.has_prefix("t12i010121_"))
 }
+
+///|
+fn sni(entries : Array[(Int32, Bytes)]) -> @ext.Ext {
+  let list : Array[Byte] = []
+  for entry in entries {
+    let (kind, name) = entry
+    list.push(kind.to_byte())
+    list.push((name.length() >> 8).to_byte())
+    list.push((name.length() & 255).to_byte())
+    for byte in name {
+      list.push(byte)
+    }
+  }
+  let data : Array[Byte] = [
+    (list.length() >> 8).to_byte(),
+    (list.length() & 255).to_byte(),
+  ]
+  data.append(list)
+  extension(0, Bytes::from_array(data[:]))
+}
+
+///|
+test "the stream exposes the decoded ClientHello only after Found" {
+  let h = hello([0x1301, 0x1302], [
+    sni([(0, b"example.com")]),
+    extension(16, b"\x00\x0c\x02h2\x08http/1.1"),
+  ])
+  let wire = record(@msg.hello(h)[:])
+  let stream = @moontlsfp.ClientHelloStream::new()
+  assert_eq(stream.hello(), None)
+  assert_eq(stream.push(wire[:10]), @moontlsfp.NeedMore)
+  assert_eq(stream.hello(), None)
+  assert_eq(stream.push(wire[10:]), @moontlsfp.Found(@moontlsfp.fingerprint(h)))
+  assert_eq(stream.hello(), Some(h))
+  assert_eq(stream.hello().bind(@moontlsfp.server_name), Some("example.com"))
+  let alpn = stream
+    .hello()
+    .bind(v => @ext.find(v.extensions, Alpn))
+    .bind(e => @ext.read_protocols(e.data[:]))
+  assert_eq(alpn, Some(["h2", "http/1.1"]))
+  // Later messages and finish() keep the first result and its Hello.
+  assert_eq(stream.push(wire[:]), @moontlsfp.Found(@moontlsfp.fingerprint(h)))
+  assert_eq(stream.finish(), @moontlsfp.Found(@moontlsfp.fingerprint(h)))
+  assert_eq(stream.hello(), Some(h))
+}
+
+///|
+test "rejected streams expose no ClientHello" {
+  let bad = hello([0x1301], [extension(10, b"\x00\x00")])
+  let malformed = @moontlsfp.ClientHelloStream::new()
+  assert_eq(
+    malformed.push(record(@msg.hello(bad)[:])[:]),
+    @moontlsfp.Rejected(@moontlsfp.MalformedHello),
+  )
+  assert_eq(malformed.hello(), None)
+  let truncated = @moontlsfp.ClientHelloStream::new()
+  let wire = record(@msg.hello(hello([0x1301], []))[:])
+  assert_eq(truncated.push(wire[:wire.length() - 1]), @moontlsfp.NeedMore)
+  assert_eq(truncated.finish(), @moontlsfp.Rejected(@moontlsfp.Truncated))
+  assert_eq(truncated.hello(), None)
+}
+
+///|
+test "server_name returns the single host_name entry" {
+  assert_eq(@moontlsfp.server_name(hello([0x1301], [])), None)
+  assert_eq(
+    @moontlsfp.server_name(hello([0x1301], [sni([(0, b"Example.COM")])])),
+    Some("Example.COM"),
+  )
+  // Unknown name types are skipped, before or after the host name.
+  assert_eq(
+    @moontlsfp.server_name(
+      hello([0x1301], [sni([(7, b"\xff\x00"), (0, b"a.test"), (9, b"x")])]),
+    ),
+    Some("a.test"),
+  )
+  assert_eq(
+    @moontlsfp.server_name(hello([0x1301], [sni([(7, b"other")])])),
+    None,
+  )
+}
+
+///|
+test "server_name rejects malformed or ambiguous host names" {
+  let cases : Array[Bytes] = [
+    b"", // no list length
+     b"\x00", // short list length
+     b"\x00\x00", // empty list
+     b"\x00\x05\x00\x00\x03ab", // name overruns the list
+     b"\x00\x05\x00\x00\x01a", // list length exceeds the data
+     b"\x00\x02\x00\x00", // truncated entry header
+     b"\x00\x03\x00\x00\x00", // empty name
+     b"\x00\x04\x00\x00\x01a\x00", // trailing byte beyond list length
+     b"\x00\x06\x00\x00\x01a\x07\x00", // valid host_name followed by truncated entry
+  ]
+  for data in cases {
+    assert_eq(
+      @moontlsfp.server_name(hello([0x1301], [extension(0, data)])),
+      None,
+    )
+  }
+  for name in [b"a b", b"caf\xc3\xa9", b"a\x00", b"\x7f"] {
+    assert_eq(@moontlsfp.server_name(hello([0x1301], [sni([(0, name)])])), None)
+  }
+  assert_eq(
+    @moontlsfp.server_name(
+      hello([0x1301], [sni([(0, b"a.test"), (0, b"b.test")])]),
+    ),
+    None,
+  )
+  assert_eq(
+    @moontlsfp.server_name(
+      hello([0x1301], [sni([(0, b"a.test")]), sni([(0, b"b.test")])]),
+    ),
+    None,
+  )
+}
+
+///|
+test "a custom body limit applies to the declared length" {
+  let at_limit = @moontlsfp.ClientHelloStream::new(max_body_size=64)
+  assert_eq(
+    at_limit.push(record(b"\x01\x00\x00\x40"[:])[:]),
+    @moontlsfp.NeedMore,
+  )
+  let over = @moontlsfp.ClientHelloStream::new(max_body_size=64)
+  assert_eq(
+    over.push(record(b"\x01\x00\x00\x41"[:])[:]),
+    @moontlsfp.Rejected(@moontlsfp.LimitExceeded),
+  )
+  assert_eq(over.hello(), None)
+  // A raised limit accepts declarations above the 256 KiB default.
+  let raised = @moontlsfp.ClientHelloStream::new(max_body_size=512 * 1024)
+  assert_eq(raised.push(record(b"\x01\x04\x00\x01"[:])[:]), @moontlsfp.NeedMore)
+  // A real ClientHello is rejected when it exceeds a small limit.
+  let h = hello([0x1301], [sni([(0, b"example.com")])])
+  let frame = @msg.hello(h)
+  let size = frame.length() - 4
+  let exact = @moontlsfp.ClientHelloStream::new(max_body_size=size)
+  assert_eq(
+    exact.push(record(frame[:])[:]),
+    @moontlsfp.Found(@moontlsfp.fingerprint(h)),
+  )
+  let short = @moontlsfp.ClientHelloStream::new(max_body_size=size - 1)
+  assert_eq(
+    short.push(record(frame[:])[:]),
+    @moontlsfp.Rejected(@moontlsfp.LimitExceeded),
+  )
+  let zero_ok = @moontlsfp.ClientHelloStream::new(max_body_size=0)
+  assert_eq(
+    zero_ok.push(record(b"\x01\x00\x00\x00"[:])[:]),
+    @moontlsfp.Rejected(@moontlsfp.MalformedHello),
+  )
+  let zero_over = @moontlsfp.ClientHelloStream::new(max_body_size=0)
+  assert_eq(
+    zero_over.push(record(b"\x01\x00\x00\x01"[:])[:]),
+    @moontlsfp.Rejected(@moontlsfp.LimitExceeded),
+  )
+}
+
+///|
+test "panic a negative body limit aborts" {
+  ignore(@moontlsfp.ClientHelloStream::new(max_body_size=-1))
+}

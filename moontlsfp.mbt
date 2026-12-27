@@ -239,6 +239,79 @@ pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
 }
 
 ///|
+/// Return the DNS host name from the `server_name` extension (SNI).
+/// The name is returned exactly as sent; compare it case-insensitively.
+///
+/// Return `None` if the extension is absent, repeated, has no `host_name` entry,
+/// or is malformed. Malformed means a length that does not match the data, an
+/// empty list or name, more than one `host_name` entry, or a byte outside
+/// visible ASCII (0x21 to 0x7e, RFC 6066 §3). Entries of other name types are
+/// skipped.
+/// Check for extension code 0 in `hello.extensions` to tell an absent
+/// extension from an unusable one.
+///
+/// ```mbt check
+/// test {
+///   let hello : @msg.Hello = {
+///     version: 0x0303,
+///     random: Bytes::make(32, b'\x00'),
+///     session_id: b"",
+///     cookie: b"",
+///     suites: [0x1301],
+///     compression: b"\x00",
+///     extensions: [
+///       { kind: ServerName, data: b"\x00\x0e\x00\x00\x0bexample.com", },
+///     ],
+///   }
+///   assert_eq(@moontlsfp.server_name(hello), Some("example.com"))
+///   assert_eq(@moontlsfp.server_name({ ..hello, extensions: [], }), None)
+/// }
+/// ```
+pub fn server_name(hello : @msg.Hello) -> String? {
+  let mut found : Bytes? = None
+  for ext in hello.extensions {
+    if ext.kind.code() == 0 {
+      if found is Some(_) {
+        return None
+      }
+      found = Some(ext.data)
+    }
+  }
+  guard found is Some(data) else { return None }
+  if data.length() < 2 || u16_at(data, 0) != data.length() - 2 {
+    return None
+  }
+  let mut name : String? = None
+  for i = 2; i < data.length(); {
+    if i + 3 > data.length() {
+      return None
+    }
+    let size = u16_at(data, i + 1)
+    let start = i + 3
+    let end = start + size
+    if size == 0 || end > data.length() {
+      return None
+    }
+    if data[i] == b'\x00' {
+      if name is Some(_) {
+        return None
+      }
+      let b = StringBuilder(capacity=size)
+      for j in start..<end {
+        let c = data[j].to_int()
+        if c < 0x21 || c > 0x7e {
+          return None
+        }
+        b.write_char(c.unsafe_to_char())
+      }
+      name = Some(b.to_string())
+    }
+    continue end
+  }
+  name
+}
+
+///|
 /// Decode a complete TLS ClientHello handshake body, without record or
 /// handshake headers. Return `None` if moontls cannot decode the body.
 /// Fingerprint validation errors propagate as `FingerprintError`.

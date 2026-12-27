@@ -21,9 +21,10 @@ import {
 }
 ```
 
-要一起运行下面三段代码，如果模块尚未依赖 moontls，先执行
+要一起运行下面四段代码，如果模块尚未依赖 moontls，先执行
 `moon add moonbitstack/moontls@0.10.1`。在 native 包中使用以下导入，按需保留。
-前两段使用 `@socket`，握手示例还使用 `@tls`，接收已解析消息的函数使用 `@msg`。
+前两段使用 `@socket`，握手示例还使用 `@tls`，接收已解析消息的函数使用 `@msg`，
+读取 ALPN 使用 `@ext`。
 
 ```moonbit
 import {
@@ -31,6 +32,7 @@ import {
   "moonbitlang/core/async/socket",
   "moonbitstack/moontls/tls",
   "moonbitstack/moontls/msg",
+  "moonbitstack/moontls/ext",
 }
 ```
 
@@ -71,6 +73,8 @@ pub async fn observe_handshake(
 
 如果 ClientHello 声明的消息体长度超过 256 KiB（262,144 字节），观察器立即返回
 `Rejected(LimitExceeded)`。四字节握手头和各条 TLS 记录头都不计入上限。
+如需限制每条连接的内存，可传入更小的上限，例如
+`ClientHelloStream::new(max_body_size=16384)`；传入负数会直接中止（abort）。
 首条记录为非握手类型时，拒绝原因为 `NotClientHello`。如果非握手记录打断了
 正在接收的 ClientHello 分片，拒绝原因为 `MalformedRecord`。
 
@@ -102,6 +106,28 @@ pub async fn allow_client(sock : @socket.Tcp, denied : Set[String]) -> Bool {
 返回 `true` 后，在原套接字上正常握手，第一次读取仍从第一个字节开始。
 返回 `false` 即停止处理。调用方负责处理提前 EOF 等 I/O 错误并设置握手超时。
 多个客户端可能共享同一 JA4，仅凭指纹无法确认身份。
+
+## 读取服务器名称等 ClientHello 字段
+
+收到 `Found` 后，`observer.hello()` 返回解码后的 `@msg.Hello`，
+无需再次解码即可记录或匹配指纹中没有的字段。`server_name` 提取 SNI 主机名，
+其他扩展可以用 moontls 的 `@ext` 读取函数解析。
+
+```moonbit
+///|
+pub fn describe(observer : @fp.ClientHelloStream) -> String? {
+  guard observer.hello() is Some(hello) else { return None }
+  let sni = @fp.server_name(hello).unwrap_or("-")
+  let alpn = @ext.find(hello.extensions, Alpn)
+    .bind(e => @ext.read_protocols(e.data[:]))
+    .unwrap_or([])
+  Some("sni=\{sni} alpn=\{alpn.join(",")}")
+}
+```
+
+在 `Found` 之前以及任何 `Rejected` 之后，`hello()` 都返回 `None`。
+扩展缺失或格式错误时，`server_name` 返回 `None`；扩展或名称重复、名称为空，或含有可见 ASCII（0x21–0x7e）以外的字节都视为格式错误。名称按客户端发送的原样返回，
+比较时应忽略大小写。与 JA4 一样，它由客户端自行填写，不能证明客户端真正要访问哪台服务器。
 
 ## 传入已解析的 Hello 或完整消息体
 
