@@ -170,7 +170,10 @@ extension tests the legacy version fallback. Unit tests cover TCP splits
 and TLS record fragmentation separately, including truncated input and
 the first terminal result. The MoonCap
 example accepts a synthetic out-of-order flow with duplicate bytes and
-rejects a gap or conflicting retransmission.
+rejects a gap or conflicting retransmission. Deterministic fuzz and property
+tests verify crash-freedom, chunking invariance, format consistency, and
+permutation/GREASE invariance on mutated records, bodies, and extensions
+across all three backends.
 
 Eight loopback handshakes were checked against TShark 4.6.9. macOS covered
 curl with TLS 1.2, Go with TLS 1.2 and 1.3, and headless Chrome with TLS 1.3.

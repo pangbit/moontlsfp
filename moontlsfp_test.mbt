@@ -675,3 +675,661 @@ test "JA4_o and JA4_ro retain wire order including SNI and ALPN" {
   assert_eq(grease_sig.ja4_raw, "t12i010100_1301_000d")
   assert_eq(grease_sig.ja4_ro, "t12i010100_1301_000d")
 }
+
+///|
+priv struct Rng {
+  mut state : UInt64
+}
+
+///|
+fn Rng::new(seed : UInt64) -> Rng {
+  { state: if seed == 0UL { 0x9e3779b97f4a7c15UL } else { seed }, }
+}
+
+///|
+fn Rng::next_u64(self : Rng) -> UInt64 {
+  let mut x = self.state
+  x = x ^ (x >> 12)
+  x = x ^ (x << 25)
+  x = x ^ (x >> 27)
+  self.state = x
+  x * 0x2545f4914f6cdd1dUL
+}
+
+///|
+fn Rng::next_int(self : Rng, bound : Int32) -> Int32 {
+  (self.next_u64() % bound.to_uint64()).to_int()
+}
+
+///|
+fn Rng::next_byte(self : Rng) -> Byte {
+  (self.next_u64() & 0xffUL).to_byte()
+}
+
+///|
+fn Rng::next_bytes(self : Rng, len : Int32) -> Bytes {
+  let out : Array[Byte] = Array(capacity=len)
+  for _ in 0..<len {
+    out.push(self.next_byte())
+  }
+  Bytes::from_array(out[:])
+}
+
+///|
+fn[T] Rng::shuffle(self : Rng, items : Array[T]) -> Unit {
+  for i = items.length() - 1; i > 0; i = i - 1 {
+    let j = self.next_int(i + 1)
+    items.swap(i, j)
+  }
+}
+
+///|
+fn is_grease_code(value : Int32) -> Bool {
+  let low = value & 0xff
+  value >> 8 == low && (low & 15) == 10
+}
+
+///|
+fn Rng::grease_code(self : Rng) -> Int32 {
+  let b = (self.next_int(16) << 4) | 0x0a
+  (b << 8) | b
+}
+
+///|
+fn Rng::non_grease_u16(self : Rng) -> Int32 {
+  let value = self.next_int(65536)
+  if is_grease_code(value) {
+    value ^ 1
+  } else {
+    value
+  }
+}
+
+///|
+fn is_lower_hex(s : StringView) -> Bool {
+  s.iter().all(c => c is ('0'..<='9' | 'a'..<='f'))
+}
+
+///|
+fn push_u16(out : Array[Byte], value : Int32) -> Unit {
+  out.push(((value >> 8) & 0xff).to_byte())
+  out.push((value & 0xff).to_byte())
+}
+
+///|
+fn encode_u16_list(prefix : Int32, codes : Array[Int32]) -> Bytes {
+  let byte_len = codes.length() * 2
+  let out : Array[Byte] = Array(capacity=prefix + byte_len)
+  if prefix == 1 {
+    out.push(byte_len.to_byte())
+  } else {
+    push_u16(out, byte_len)
+  }
+  for code in codes {
+    push_u16(out, code)
+  }
+  Bytes::from_array(out[:])
+}
+
+///|
+fn encode_u8_list(values : Array[Byte]) -> Bytes {
+  let out : Array[Byte] = Array(capacity=1 + values.length())
+  out.push(values.length().to_byte())
+  for v in values {
+    out.push(v)
+  }
+  Bytes::from_array(out[:])
+}
+
+///|
+fn random_sni_payload(rng : Rng) -> Bytes {
+  match rng.next_int(5) {
+    0 => {
+      let host_len = 1 + rng.next_int(16)
+      let host : Array[Byte] = Array(capacity=host_len)
+      for _ in 0..<host_len {
+        host.push((0x61 + rng.next_int(26)).to_byte())
+      }
+      sni([(0, Bytes::from_array(host[:]))]).data
+    }
+    1 => sni([(7, b"\x01\x02"), (0, b"Example.Test")]).data
+    2 => sni([(7, b"other")]).data
+    3 => b"\x00\x00"
+    _ => b"\x00\x03\x00\x00\x00"
+  }
+}
+
+///|
+fn random_alpn_payload(rng : Rng) -> Bytes {
+  match rng.next_int(7) {
+    0 => b"\x00\x03\x02h2"
+    1 => b"\x00\x0c\x02h2\x08http/1.1"
+    2 => b"\x00\x02\x01a"
+    3 => b"\x00\x03\x02 a"
+    4 => b"\x00\x03\x02\xab\xcd"
+    5 => b"\x00\x00"
+    _ => b"\x00\x01\x00"
+  }
+}
+
+///|
+fn random_valid_hello(rng : Rng, require_suites~ : Bool = true) -> @msg.Hello {
+  let common_versions = [0x0303, 0x0302, 0x0301, 0x0300, 0x0002, 0x0304]
+  let version = if rng.next_int(4) == 0 {
+    rng.non_grease_u16()
+  } else {
+    common_versions[rng.next_int(common_versions.length())]
+  }
+  let common_suites = [0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0x009c, 0x00ff]
+  let suite_count = if require_suites {
+    1 + rng.next_int(12)
+  } else {
+    rng.next_int(12)
+  }
+  let suites : Array[Int32] = []
+  for _ in 0..<suite_count {
+    match rng.next_int(5) {
+      0 => suites.push(rng.grease_code())
+      1 => suites.push(rng.non_grease_u16())
+      _ => suites.push(common_suites[rng.next_int(common_suites.length())])
+    }
+  }
+  let seen : Map[Int32, Unit] = Map([])
+  let extensions : Array[@ext.Ext] = []
+  if rng.next_int(3) != 0 {
+    seen[0] = ()
+    extensions.push(extension(0, random_sni_payload(rng)))
+  }
+  if rng.next_int(3) != 0 {
+    seen[10] = ()
+    let n = 1 + rng.next_int(6)
+    let groups : Array[Int32] = []
+    for _ in 0..<n {
+      if rng.next_int(4) == 0 {
+        groups.push(rng.grease_code())
+      } else {
+        groups.push(rng.non_grease_u16())
+      }
+    }
+    extensions.push(extension(10, encode_u16_list(2, groups)))
+  }
+  if rng.next_int(3) != 0 {
+    seen[11] = ()
+    let n = 1 + rng.next_int(4)
+    let points : Array[Byte] = []
+    for _ in 0..<n {
+      points.push(rng.next_byte())
+    }
+    extensions.push(extension(11, encode_u8_list(points)))
+  }
+  if rng.next_int(3) != 0 {
+    seen[13] = ()
+    let n = 1 + rng.next_int(8)
+    let sigs : Array[Int32] = []
+    for _ in 0..<n {
+      if rng.next_int(4) == 0 {
+        sigs.push(rng.grease_code())
+      } else {
+        sigs.push(rng.non_grease_u16())
+      }
+    }
+    extensions.push(extension(13, encode_u16_list(2, sigs)))
+  }
+  if rng.next_int(3) != 0 {
+    seen[16] = ()
+    extensions.push(extension(16, random_alpn_payload(rng)))
+  }
+  if rng.next_int(3) != 0 {
+    seen[43] = ()
+    let n = 1 + rng.next_int(5)
+    let versions : Array[Int32] = []
+    for _ in 0..<n {
+      match rng.next_int(4) {
+        0 => versions.push(rng.grease_code())
+        1 => versions.push(0x0304)
+        2 => versions.push(0x0303)
+        _ => versions.push(rng.non_grease_u16())
+      }
+    }
+    extensions.push(extension(43, encode_u16_list(1, versions)))
+  }
+  let extra = rng.next_int(5)
+  for _ in 0..<extra {
+    let code = rng.non_grease_u16()
+    if !seen.contains(code) && !(code is (0 | 10 | 11 | 13 | 16 | 43)) {
+      seen[code] = ()
+      extensions.push(extension(code, rng.next_bytes(rng.next_int(13))))
+    }
+  }
+  let grease_extra = rng.next_int(3)
+  for _ in 0..<grease_extra {
+    let code = rng.grease_code()
+    if !seen.contains(code) {
+      seen[code] = ()
+      extensions.push(extension(code, rng.next_bytes(rng.next_int(5))))
+    }
+  }
+  rng.shuffle(extensions)
+  {
+    version,
+    random: rng.next_bytes(32),
+    session_id: rng.next_bytes(rng.next_int(33)),
+    cookie: b"",
+    suites,
+    compression: b"\x00",
+    extensions,
+  }
+}
+
+///|
+fn insert_grease_into_u16_list(
+  rng : Rng,
+  data : Bytes,
+  prefix : Int32,
+) -> Bytes {
+  let list_len = data.length() - prefix
+  if prefix == 1 && list_len > 252 {
+    return data
+  }
+  let count = list_len / 2
+  let pos = rng.next_int(count + 1)
+  let grease = rng.grease_code()
+  let out : Array[Byte] = Array(capacity=data.length() + 2)
+  let new_len = list_len + 2
+  if prefix == 1 {
+    out.push(new_len.to_byte())
+  } else {
+    push_u16(out, new_len)
+  }
+  for i in 0..<count {
+    if i == pos {
+      push_u16(out, grease)
+    }
+    let idx = prefix + i * 2
+    out.push(data[idx])
+    out.push(data[idx + 1])
+  }
+  if pos == count {
+    push_u16(out, grease)
+  }
+  Bytes::from_array(out[:])
+}
+
+///|
+fn fragment_into_records(rng : Rng, handshake : Bytes) -> Bytes {
+  if handshake.is_empty() {
+    return b""
+  }
+  let out : Array[Byte] = []
+  let mut pos = 0
+  let max_parts = 1 + rng.next_int(5)
+  let mut parts = 0
+  while pos < handshake.length() {
+    let remaining = handshake.length() - pos
+    let size = if parts + 1 >= max_parts || remaining == 1 {
+      remaining
+    } else {
+      1 + rng.next_int(remaining)
+    }
+    out.push(b'\x16')
+    out.push(b'\x03')
+    out.push(b'\x01')
+    out.push(((size >> 8) & 0xff).to_byte())
+    out.push((size & 0xff).to_byte())
+    for i in pos..<(pos + size) {
+      out.push(handshake[i])
+    }
+    pos += size
+    parts += 1
+  }
+  Bytes::from_array(out[:])
+}
+
+///|
+fn mutate_bytes(rng : Rng, base : Bytes) -> Bytes {
+  let buf : Array[Byte] = []
+  for b in base {
+    buf.push(b)
+  }
+  let ops = 1 + rng.next_int(4)
+  for _ in 0..<ops {
+    match rng.next_int(5) {
+      0 =>
+        if !buf.is_empty() {
+          let i = rng.next_int(buf.length())
+          buf[i] = (buf[i].to_int() ^ (1 + rng.next_int(255))).to_byte()
+        }
+      1 =>
+        if !buf.is_empty() {
+          let i = rng.next_int(buf.length())
+          buf[i] = rng.next_byte()
+        }
+      2 =>
+        if !buf.is_empty() {
+          let keep = rng.next_int(buf.length())
+          buf.truncate(keep)
+        }
+      3 => {
+        let count = 1 + rng.next_int(8)
+        let pos = if buf.is_empty() {
+          0
+        } else {
+          rng.next_int(buf.length() + 1)
+        }
+        for k in 0..<count {
+          buf.insert(pos + k, rng.next_byte())
+        }
+      }
+      _ =>
+        if !buf.is_empty() {
+          let start = rng.next_int(buf.length())
+          let count = (1 + rng.next_int(8)).min(buf.length() - start)
+          for _ in 0..<count {
+            ignore(buf.remove(start))
+          }
+        }
+    }
+  }
+  Bytes::from_array(buf[:])
+}
+
+///|
+fn run_chunked(
+  rng : Rng,
+  wire : Bytes,
+  max_body_size : Int32,
+) -> (@moontlsfp.Observation, @msg.Hello?) raise {
+  let stream = @moontlsfp.ClientHelloStream::new(max_body_size~)
+  let mut pos = 0
+  let mut obs = @moontlsfp.NeedMore
+  while pos < wire.length() && obs is NeedMore {
+    let chunk = rng.next_int(18).min(wire.length() - pos)
+    obs = stream.push(wire[pos:pos + chunk])
+    pos += chunk
+    if chunk == 0 {
+      // Advance after verifying an empty push does not break state.
+      let step = (wire.length() - pos).min(1)
+      obs = stream.push(wire[pos:pos + step])
+      pos += step
+    }
+  }
+  let final_obs = stream.finish()
+  let h = stream.hello()
+  // Terminal results and hello() remain sticky across extra input and finish().
+  assert_eq(stream.push(b"\x16\x03\x01\x00\x01\x01"[:]), final_obs)
+  assert_eq(stream.finish(), final_obs)
+  assert_eq(stream.hello(), h)
+  (final_obs, h)
+}
+
+///|
+test "fuzz raw and mutated TLS streams never abort and are chunk-invariant" {
+  let rng = Rng::new(0x2026_1227_0001_f00dUL)
+  let limits = [256 * 1024, 64, 0, 1024]
+  for iter in 0..<240 {
+    let wire = match iter % 4 {
+      0 => rng.next_bytes(rng.next_int(161))
+      1 => {
+        let ty = if rng.next_int(3) == 0 { rng.next_byte() } else { b'\x16' }
+        let version = match rng.next_int(5) {
+          0 => 0x0300
+          1 => 0x0301
+          2 => 0x0303
+          3 => 0x0304
+          _ => rng.next_int(65536)
+        }
+        let payload = rng.next_bytes(rng.next_int(48))
+        let decl_len = match rng.next_int(4) {
+          0 => 0
+          1 => 16385
+          2 => payload.length()
+          _ => rng.next_int(256)
+        }
+        let hdr : Array[Byte] = [ty]
+        push_u16(hdr, version)
+        push_u16(hdr, decl_len)
+        Bytes::from_array(hdr[:]) + payload
+      }
+      2 => {
+        let framed = fragment_into_records(
+          rng,
+          @msg.hello(random_valid_hello(rng)),
+        )
+        let with_tail = if rng.next_int(2) == 0 {
+          framed + rng.next_bytes(1 + rng.next_int(16))
+        } else {
+          framed
+        }
+        mutate_bytes(rng, with_tail)
+      }
+      _ => {
+        let full = @msg.hello(random_valid_hello(rng))
+        let mutated_body = mutate_bytes(rng, full[4:].to_owned())
+        let blen = mutated_body.length()
+        let hs_hdr : Array[Byte] = [
+          b'\x01',
+          ((blen >> 16) & 0xff).to_byte(),
+          ((blen >> 8) & 0xff).to_byte(),
+          (blen & 0xff).to_byte(),
+        ]
+        fragment_into_records(rng, Bytes::from_array(hs_hdr[:]) + mutated_body)
+      }
+    }
+    let max_body_size = limits[rng.next_int(limits.length())]
+    let one_shot = @moontlsfp.ClientHelloStream::new(max_body_size~)
+    ignore(one_shot.push(wire[:]))
+    let obs1 = one_shot.finish()
+    let h1 = one_shot.hello()
+    assert_not_eq(obs1, @moontlsfp.NeedMore)
+    assert_eq(one_shot.push(b"\x16\x03\x01\x00\x01\x01"[:]), obs1)
+    assert_eq(one_shot.finish(), obs1)
+    assert_eq(one_shot.hello(), h1)
+    let (obs2, h2) = run_chunked(rng, wire, max_body_size)
+    assert_eq(obs2, obs1)
+    assert_eq(h2, h1)
+    match (obs1, h1) {
+      (Found(f), Some(h)) => {
+        assert_eq(@moontlsfp.fingerprint(h), f)
+        ignore(@moontlsfp.server_name(h))
+      }
+      (Rejected(_), None) => ()
+      _ => fail("hello() must be Some iff observation is Found")
+    }
+  }
+}
+
+///|
+test "fuzz scan_client_hello_body and server_name on arbitrary and mutated bodies" {
+  let rng = Rng::new(0x2026_1227_0002_beefUL)
+  for iter in 0..<300 {
+    let body = if iter % 2 == 0 {
+      rng.next_bytes(rng.next_int(181))
+    } else {
+      let full = @msg.hello(random_valid_hello(rng))
+      mutate_bytes(rng, full[4:].to_owned())
+    }
+    let scanned : Result[@moontlsfp.Fingerprints?, @moontlsfp.FingerprintError] = try
+      @moontlsfp.scan_client_hello_body(body[:])
+    catch {
+      err => Err(err)
+    } noraise {
+      value => Ok(value)
+    }
+    match @msg.read_hello(body[:]) {
+      None => assert_eq(scanned, Ok(None))
+      Some(h) => {
+        let direct : Result[
+          @moontlsfp.Fingerprints?,
+          @moontlsfp.FingerprintError,
+        ] = try Some(@moontlsfp.fingerprint(h)) catch {
+          err => Err(err)
+        } noraise {
+          value => Ok(value)
+        }
+        assert_eq(scanned, direct)
+        if @moontlsfp.server_name(h) is Some(name) {
+          assert_false(name.is_empty())
+          assert_true(
+            name.iter().all(c => c.to_int() >= 0x21 && c.to_int() <= 0x7e),
+          )
+        }
+      }
+    }
+  }
+}
+
+///|
+test "property: fingerprint format, non-mutation, and stream round-trip" {
+  let rng = Rng::new(0x2026_1227_0003_cafeUL)
+  for _ in 0..<160 {
+    let h = random_valid_hello(rng, require_suites=true)
+    let suites_before = h.suites.copy()
+    let ext_codes_before = h.extensions.map(e => e.kind.code())
+    let f = @moontlsfp.fingerprint(h)
+    assert_eq(h.suites, suites_before)
+    assert_eq(h.extensions.map(e => e.kind.code()), ext_codes_before)
+    assert_eq(f.ja3.length(), 32)
+    assert_true(is_lower_hex(f.ja3[:]))
+    assert_eq(f.ja3n.length(), 32)
+    assert_true(is_lower_hex(f.ja3n[:]))
+    assert_eq(f.ja4.length(), 36)
+    assert_eq(f.ja4_o.length(), 36)
+    let ja4_parts = f.ja4.split("_").to_array()
+    let ja4_o_parts = f.ja4_o.split("_").to_array()
+    assert_eq(ja4_parts.length(), 3)
+    assert_eq(ja4_o_parts.length(), 3)
+    assert_eq(ja4_parts[0].length(), 10)
+    assert_eq(ja4_parts[1].length(), 12)
+    assert_eq(ja4_parts[2].length(), 12)
+    assert_true(is_lower_hex(ja4_parts[1]))
+    assert_true(is_lower_hex(ja4_parts[2]))
+    assert_eq(ja4_o_parts[0], ja4_parts[0])
+    assert_eq(ja4_o_parts[1].length(), 12)
+    assert_eq(ja4_o_parts[2].length(), 12)
+    assert_true(is_lower_hex(ja4_o_parts[1]))
+    assert_true(is_lower_hex(ja4_o_parts[2]))
+    let prefix = ja4_parts[0].to_owned() + "_"
+    assert_true(f.ja4_raw.has_prefix(prefix))
+    assert_true(f.ja4_ro.has_prefix(prefix))
+    let ja3_parts = f.ja3_raw.split(",").to_array()
+    let ja3n_parts = f.ja3n_raw.split(",").to_array()
+    assert_eq(ja3_parts.length(), 5)
+    assert_eq(ja3n_parts.length(), 5)
+    assert_eq(ja3n_parts[0], ja3_parts[0])
+    assert_eq(ja3n_parts[1], ja3_parts[1])
+    assert_eq(ja3n_parts[3], ja3_parts[3])
+    assert_eq(ja3n_parts[4], ja3_parts[4])
+    let framed = @msg.hello(h)
+    assert_eq(@moontlsfp.scan_client_hello_body(framed[4:]), Some(f))
+    let wire = fragment_into_records(rng, framed)
+    let (obs, decoded) = run_chunked(rng, wire, 256 * 1024)
+    assert_eq(obs, @moontlsfp.Found(f))
+    assert_eq(decoded, Some(h))
+  }
+}
+
+///|
+test "property: permutation and GREASE invariance across variants" {
+  let rng = Rng::new(0x2026_1227_0004_d00dUL)
+  for _ in 0..<120 {
+    let h = random_valid_hello(rng, require_suites=false)
+    let base = @moontlsfp.fingerprint(h)
+    let base_sni = @moontlsfp.server_name(h)
+    let ext_only = h.extensions.copy()
+    rng.shuffle(ext_only)
+    let h_ext : @msg.Hello = { ..h, extensions: ext_only, }
+    let f_ext = @moontlsfp.fingerprint(h_ext)
+    assert_eq(f_ext.ja3n, base.ja3n)
+    assert_eq(f_ext.ja3n_raw, base.ja3n_raw)
+    assert_eq(f_ext.ja4, base.ja4)
+    assert_eq(f_ext.ja4_raw, base.ja4_raw)
+    assert_eq(@moontlsfp.server_name(h_ext), base_sni)
+    let suites_shuf = h.suites.copy()
+    rng.shuffle(suites_shuf)
+    let h_both : @msg.Hello = {
+      ..h,
+      suites: suites_shuf,
+      extensions: ext_only,
+    }
+    let f_both = @moontlsfp.fingerprint(h_both)
+    assert_eq(f_both.ja4, base.ja4)
+    assert_eq(f_both.ja4_raw, base.ja4_raw)
+    let grease_suites = h.suites.copy()
+    let n_suites = 1 + rng.next_int(3)
+    for _ in 0..<n_suites {
+      let pos = rng.next_int(grease_suites.length() + 1)
+      grease_suites.insert(pos, rng.grease_code())
+    }
+    let used : Map[Int32, Unit] = Map([])
+    let grease_exts : Array[@ext.Ext] = []
+    for ext in h.extensions {
+      let code = ext.kind.code()
+      used[code] = ()
+      let data = match code {
+        10 | 13 => insert_grease_into_u16_list(rng, ext.data, 2)
+        43 => insert_grease_into_u16_list(rng, ext.data, 1)
+        _ => ext.data
+      }
+      grease_exts.push({ ..ext, data, })
+    }
+    let n_exts = 1 + rng.next_int(2)
+    for _ in 0..<n_exts {
+      let code = rng.grease_code()
+      if !used.contains(code) {
+        used[code] = ()
+        let pos = rng.next_int(grease_exts.length() + 1)
+        grease_exts.insert(
+          pos,
+          extension(code, rng.next_bytes(rng.next_int(4))),
+        )
+      }
+    }
+    let h_grease : @msg.Hello = {
+      ..h,
+      suites: grease_suites,
+      extensions: grease_exts,
+    }
+    assert_eq(@moontlsfp.fingerprint(h_grease), base)
+    assert_eq(@moontlsfp.server_name(h_grease), base_sni)
+  }
+}
+
+///|
+test "fuzz malformed extension payloads never abort fingerprint or server_name" {
+  let rng = Rng::new(0x2026_1227_0005_babeUL)
+  let prefixes : Array[Byte] = [b'\x00', b'\x01', b'\x02', b'\xff']
+  for _ in 0..<250 {
+    for code in [0, 10, 11, 13, 16, 43] {
+      let len = rng.next_int(19)
+      let payload = if len > 0 && rng.next_int(2) == 0 {
+        let out : Array[Byte] = Array(capacity=len)
+        out.push(prefixes[rng.next_int(prefixes.length())])
+        for _ in 1..<len {
+          out.push(rng.next_byte())
+        }
+        Bytes::from_array(out[:])
+      } else {
+        rng.next_bytes(len)
+      }
+      let h = hello([0x1301], [extension(code, payload)])
+      let res : Result[@moontlsfp.Fingerprints, @moontlsfp.FingerprintError] = try
+        @moontlsfp.fingerprint(h)
+      catch {
+        err => Err(err)
+      } noraise {
+        value => Ok(value)
+      }
+      match res {
+        Ok(_) => ()
+        Err(InvalidExtension(bad)) => assert_eq(bad, code)
+        Err(other) => fail("unexpected error: \{Repr(other)}")
+      }
+      if code == 0 && @moontlsfp.server_name(h) is Some(name) {
+        assert_false(name.is_empty())
+        assert_true(
+          name.iter().all(c => c.to_int() >= 0x21 && c.to_int() <= 0x7e),
+        )
+      }
+    }
+  }
+}
