@@ -65,12 +65,37 @@ fn hex_codes(values : Array[Int32]) -> String {
 
 ///|
 fn hex_bytes(value : Bytes, count : Int32) -> String {
-  let b = StringBuilder()
+  let b = StringBuilder(capacity=count * 2)
   for i in 0..<count {
     let n = value[i].to_int()
     b.write_char(hex_digit(n >> 4))
     b.write_char(hex_digit(n & 15))
   }
+  b.to_string()
+}
+
+///|
+fn write_dec_codes(b : StringBuilder, values : Array[Int32]) -> Unit {
+  for i, value in values {
+    if i > 0 {
+      b.write_char('-')
+    }
+    b.write_object(value)
+  }
+}
+
+///|
+fn build_ja3_raw(
+  ver_prefix : String,
+  ext_ids : Array[Int32],
+  suffix : String,
+) -> String {
+  let b = StringBuilder(
+    capacity=ver_prefix.length() + ext_ids.length() * 4 + suffix.length(),
+  )
+  b.write_string(ver_prefix)
+  write_dec_codes(b, ext_ids)
+  b.write_string(suffix)
   b.to_string()
 }
 
@@ -215,17 +240,21 @@ pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
   }
   let groups = kept(codes(extensions, 10, 2, 2))
   let points = codes(extensions, 11, 1, 1)
-  let ver_dec = hello.version.to_string()
-  let suites_dec = suite_ids.map(v => v.to_string()).join("-")
-  let groups_dec = groups.map(v => v.to_string()).join("-")
-  let points_dec = points.map(v => v.to_string()).join("-")
-  let ja3_raw = [
-    ver_dec,
-    suites_dec,
-    extension_ids.map(v => v.to_string()).join("-"),
-    groups_dec,
-    points_dec,
-  ].join(",")
+  let pre_buf = StringBuilder(capacity=16 + suite_ids.length() * 6)
+  pre_buf.write_object(hello.version)
+  pre_buf.write_char(',')
+  write_dec_codes(pre_buf, suite_ids)
+  pre_buf.write_char(',')
+  let ver_prefix = pre_buf.to_string()
+  let suf_buf = StringBuilder(
+    capacity=groups.length() * 4 + points.length() * 3,
+  )
+  suf_buf.write_char(',')
+  write_dec_codes(suf_buf, groups)
+  suf_buf.write_char(',')
+  write_dec_codes(suf_buf, points)
+  let suffix = suf_buf.to_string()
+  let ja3_raw = build_ja3_raw(ver_prefix, extension_ids, suffix)
   let versions = codes(extensions, 43, 1, 2)
   let mut version = if versions.is_empty() { hello.version } else { 0 }
   for item in versions {
@@ -245,30 +274,38 @@ pub fn fingerprint(hello : @msg.Hello) -> Fingerprints raise FingerprintError {
     ext_orig_raw + "_" + sig_raw
   }
   extension_ids.sort()
-  let ja3n_raw = [
-    ver_dec,
-    suites_dec,
-    extension_ids.map(v => v.to_string()).join("-"),
-    groups_dec,
-    points_dec,
-  ].join(",")
+  let ja3n_raw = build_ja3_raw(ver_prefix, extension_ids, suffix)
   suite_ids.sort()
   extension_ids.retain(code => code != 0 && code != 16)
   let suite_raw = hex_codes(suite_ids)
   let ext_raw = hex_codes(extension_ids)
   let hash_input = if sig_raw == "" { ext_raw } else { ext_raw + "_" + sig_raw }
+  let ja3 = hex_bytes(@md5.hash(@utf8.encode(ja3_raw)[:]), 16)
+  let ja3n = if ja3n_raw == ja3_raw {
+    ja3
+  } else {
+    hex_bytes(@md5.hash(@utf8.encode(ja3n_raw)[:]), 16)
+  }
+  let suite_hash = short_sha(suite_raw)
+  let ext_hash = short_sha(hash_input)
+  let suite_orig_hash = if suite_orig_raw == suite_raw {
+    suite_hash
+  } else {
+    short_sha(suite_orig_raw)
+  }
+  let ext_orig_hash = if orig_hash_input == hash_input {
+    ext_hash
+  } else {
+    short_sha(orig_hash_input)
+  }
   {
-    ja3: hex_bytes(@md5.hash(@utf8.encode(ja3_raw)[:]), 16),
+    ja3,
     ja3_raw,
-    ja3n: hex_bytes(@md5.hash(@utf8.encode(ja3n_raw)[:]), 16),
+    ja3n,
     ja3n_raw,
-    ja4: prefix + "_" + short_sha(suite_raw) + "_" + short_sha(hash_input),
+    ja4: prefix + "_" + suite_hash + "_" + ext_hash,
     ja4_raw: prefix + "_" + suite_raw + "_" + hash_input,
-    ja4_o: prefix +
-    "_" +
-    short_sha(suite_orig_raw) +
-    "_" +
-    short_sha(orig_hash_input),
+    ja4_o: prefix + "_" + suite_orig_hash + "_" + ext_orig_hash,
     ja4_ro: prefix + "_" + suite_orig_raw + "_" + orig_hash_input,
   }
 }

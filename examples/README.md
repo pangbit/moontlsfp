@@ -48,7 +48,7 @@ so the guard can decide whether to reply before it knows any HTTP path.
 ## Why each example has its own module
 
 The [root library](../moon.mod) computes fingerprints without I/O on
-`native`, `wasm-gc` and `js`. Its Mooncakes ZIP contains exactly 11 reviewed
+`native`, `wasm-gc` and `js`. Its Mooncakes ZIP contains exactly 12 reviewed
 files covering source, tests, manifests, interface, license and documentation.
 The example programs and Python launchers live only in the repository.
 

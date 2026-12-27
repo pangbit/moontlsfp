@@ -117,8 +117,8 @@ callers read fields directly while future read-only additions stay compatible.
 ## Package and CI checks
 
 Run the tools from a trusted Git checkout. The Mooncakes ZIP contains
-11 files, covering the module and package manifests, library sources,
-black-box tests, generated interface, license and documentation.
+12 files, covering the module and package manifests, library sources,
+black-box tests, benchmarks, generated interface, license and documentation.
 The five standalone native modules in `examples/` and the launchers in
 `tools/` stay in the repository. See the [examples guide](https://github.com/pangbit/moontlsfp/blob/main/examples/README.md)
 or [中文示例导览](https://github.com/pangbit/moontlsfp/blob/main/examples/README.zh-CN.md)

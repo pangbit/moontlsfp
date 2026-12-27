@@ -5,6 +5,7 @@
 !/moontlsfp.mbt
 !/stream.mbt
 !/moontlsfp_test.mbt
+!/moontlsfp_bench_test.mbt
 !/pkg.generated.mbti
 !/LICENSE
 !/README.md

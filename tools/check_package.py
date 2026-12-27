@@ -13,6 +13,7 @@ MODULE = "pangbit/moontlsfp"
 RELEASE_FILES = {
     "moon.mod", "moon.pkg", "pkg.generated.mbti",
     "moontlsfp.mbt", "stream.mbt", "moontlsfp_test.mbt",
+    "moontlsfp_bench_test.mbt",
     "LICENSE", "README.md", "README.zh-CN.md", "CONTRIBUTING.md",
     "docs/compatibility.md",
 }

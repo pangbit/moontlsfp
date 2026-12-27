@@ -37,10 +37,13 @@ pub(all) enum StreamFailure {
 /// The four-byte handshake header and TLS record headers do not count toward
 /// this limit.
 pub struct ClientHelloStream {
-  priv header : Array[Byte]
-  priv mut hello : Buffer
+  priv mut header_bytes : UInt32
+  priv mut header_len : Int32
+  priv mut hello_header : UInt32
+  priv mut hello_header_len : Int32
+  priv mut hello : Buffer?
   priv mut record_remaining : Int32
-  priv mut hello_size : Int32
+  priv mut hello_body_size : Int32
   priv mut state : Observation
   priv max_body_size : Int32
   priv mut parsed : @msg.Hello?
@@ -74,10 +77,13 @@ pub fn ClientHelloStream::new(
     abort("ClientHelloStream::new: max_body_size must not be negative")
   }
   {
-    header: [],
-    hello: Buffer(),
+    header_bytes: 0U,
+    header_len: 0,
+    hello_header: 0U,
+    hello_header_len: 0,
+    hello: None,
     record_remaining: 0,
-    hello_size: 0,
+    hello_body_size: 0,
     state: NeedMore,
     max_body_size,
     parsed: None,
@@ -112,9 +118,31 @@ fn ClientHelloStream::set_terminal(
   state : Observation,
 ) -> Observation {
   self.state = state
-  self.header.clear()
-  self.hello = Buffer()
+  self.header_bytes = 0U
+  self.header_len = 0
+  self.hello_header = 0U
+  self.hello_header_len = 0
+  self.hello = None
   state
+}
+
+///|
+fn ClientHelloStream::decode_body(
+  self : ClientHelloStream,
+  body : BytesView,
+) -> Observation {
+  guard @msg.read_hello(body) is Some(hello) else {
+    return self.set_terminal(Rejected(MalformedHello))
+  }
+  let result = try fingerprint(hello) catch {
+    _ => Rejected(MalformedHello)
+  } noraise {
+    value => {
+      self.parsed = Some(hello)
+      Found(value)
+    }
+  }
+  self.set_terminal(result)
 }
 
 ///|
@@ -135,71 +163,108 @@ pub fn ClientHelloStream::push(
   input : BytesView,
 ) -> Observation {
   guard self.state is NeedMore else { return self.state }
+  // Fast path: complete first ClientHello in a single TLS record, zero copy.
+  if self.record_remaining == 0 &&
+    self.header_len == 0 &&
+    self.hello_header_len == 0 &&
+    input.length() >= 5 {
+    let ty = input[0].to_int()
+    if ty != 22 {
+      return self.set_terminal(Rejected(NotClientHello))
+    }
+    let version = (input[1].to_int() << 8) | input[2].to_int()
+    let rec_len = (input[3].to_int() << 8) | input[4].to_int()
+    if version < 0x0300 || version > 0x0303 || rec_len == 0 || rec_len > 16384 {
+      return self.set_terminal(Rejected(MalformedRecord))
+    }
+    if input.length() >= 5 + rec_len {
+      if input[5] != b'\x01' {
+        return self.set_terminal(Rejected(NotClientHello))
+      }
+      if rec_len >= 4 {
+        let body_len = (input[6].to_int() << 16) |
+          (input[7].to_int() << 8) |
+          input[8].to_int()
+        if body_len > self.max_body_size {
+          return self.set_terminal(Rejected(LimitExceeded))
+        }
+        if 4 + body_len <= rec_len {
+          return self.decode_body(input[9:9 + body_len])
+        }
+      }
+    }
+  }
   let mut pos = 0
   while pos < input.length() {
     if self.record_remaining == 0 {
-      self.header.push(input[pos])
-      pos += 1
-      if self.header.length() == 5 {
-        let ty = self.header[0].to_int()
-        let version = self.header[1].to_int() * 256 + self.header[2].to_int()
-        let len = self.header[3].to_int() * 256 + self.header[4].to_int()
-        self.header.clear()
-        if ty != 22 {
-          let reason = if self.hello.is_empty() {
-            NotClientHello
-          } else {
-            MalformedRecord
-          }
-          return self.set_terminal(Rejected(reason))
+      let (ty, version, len) = if self.header_len == 0 &&
+        input.length() - pos >= 5 {
+        let t = input[pos].to_int()
+        let v = (input[pos + 1].to_int() << 8) | input[pos + 2].to_int()
+        let l = (input[pos + 3].to_int() << 8) | input[pos + 4].to_int()
+        pos += 5
+        (t, v, l)
+      } else {
+        let byte = input[pos].to_uint()
+        pos += 1
+        if self.header_len < 4 {
+          self.header_bytes = (self.header_bytes << 8) | byte
+          self.header_len += 1
+          continue
         }
-        if version < 0x0300 || version > 0x0303 || len == 0 || len > 16384 {
-          return self.set_terminal(Rejected(MalformedRecord))
-        }
-        self.record_remaining = len
+        let t = ((self.header_bytes >> 24) & 0xffU).reinterpret_as_int()
+        let v = ((self.header_bytes >> 8) & 0xffffU).reinterpret_as_int()
+        let l = (((self.header_bytes & 0xffU) << 8) | byte).reinterpret_as_int()
+        self.header_bytes = 0U
+        self.header_len = 0
+        (t, v, l)
       }
+      if ty != 22 {
+        let reason = if self.hello_header_len == 0 {
+          NotClientHello
+        } else {
+          MalformedRecord
+        }
+        return self.set_terminal(Rejected(reason))
+      }
+      if version < 0x0300 || version > 0x0303 || len == 0 || len > 16384 {
+        return self.set_terminal(Rejected(MalformedRecord))
+      }
+      self.record_remaining = len
       continue
     }
 
-    if self.hello_size == 0 {
-      if self.hello.is_empty() && input[pos] != b'\x01' {
+    if self.hello_header_len < 4 {
+      if self.hello_header_len == 0 && input[pos] != b'\x01' {
         return self.set_terminal(Rejected(NotClientHello))
       }
-      self.hello.write_byte(input[pos])
+      self.hello_header = (self.hello_header << 8) | input[pos].to_uint()
+      self.hello_header_len += 1
       pos += 1
       self.record_remaining -= 1
-      if self.hello.length() < 4 {
+      if self.hello_header_len < 4 {
         continue
       }
-      let header = self.hello.view()
-      let len = (header[1].to_int() << 16) |
-        (header[2].to_int() << 8) |
-        header[3].to_int()
-      if len > self.max_body_size {
+      let body_len = (self.hello_header & 0xffffffU).reinterpret_as_int()
+      if body_len > self.max_body_size {
         return self.set_terminal(Rejected(LimitExceeded))
       }
-      self.hello_size = len + 4
+      self.hello_body_size = body_len
+      self.hello = Some(Buffer(capacity=body_len.min(16384)))
     }
     // Consume the whole record, retaining only the first handshake message.
+    guard self.hello is Some(buf) else {
+      return self.set_terminal(Rejected(MalformedHello))
+    }
     let available = self.record_remaining.min(input.length() - pos)
-    let take = available.min(self.hello_size - self.hello.length())
-    self.hello.write_bytesview(input[pos:pos + take])
+    let take = available.min(self.hello_body_size - buf.length())
+    if take > 0 {
+      buf.write_bytesview(input[pos:pos + take])
+    }
     pos += available
     self.record_remaining -= available
-    if self.hello.length() == self.hello_size && self.record_remaining == 0 {
-      let body = Bytes::from_array(self.hello.view()[4:])
-      guard @msg.read_hello(body[:]) is Some(hello) else {
-        return self.set_terminal(Rejected(MalformedHello))
-      }
-      let result = try fingerprint(hello) catch {
-        _ => Rejected(MalformedHello)
-      } noraise {
-        value => {
-          self.parsed = Some(hello)
-          Found(value)
-        }
-      }
-      return self.set_terminal(result)
+    if buf.length() == self.hello_body_size && self.record_remaining == 0 {
+      return self.decode_body(buf.to_bytes()[:])
     }
   }
   NeedMore

@@ -229,7 +229,7 @@ python3 tools/demo.py pcap --raw --archive "$archive"
 python3 tools/check_pcap.py --archive "$archive"
 ```
 
-Each `--archive` command checks all 11 files byte for byte against the
+Each `--archive` command checks all 12 files byte for byte against the
 checkout. The [package check](https://github.com/pangbit/moontlsfp/blob/main/tools/check_package.py) runs the
 public API tests in a separate consumer on native, wasm-gc and js. It then
 runs `basic` and tests and runs `stream` and `asgi` against the extracted library.
