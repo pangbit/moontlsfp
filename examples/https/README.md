@@ -24,7 +24,7 @@ python3 tools/demo.py https --tls 1.3
 ```
 
 Each command builds the example against a fresh local package. Add
-`--archive /path/to/pangbit-moontlsfp-0.2.0.zip` to reuse a candidate.
+`--archive /path/to/pangbit-moontlsfp-0.2.1.zip` to reuse a candidate.
 
 ## Expected output
 

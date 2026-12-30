@@ -207,7 +207,7 @@ ja4=t12i010000_dc2b145ead28_000000000000
 
 ```sh
 moon package
-archive="$PWD/_build/publish/pangbit-moontlsfp-0.2.0.zip"
+archive="$PWD/_build/publish/pangbit-moontlsfp-0.2.1.zip"
 python3 tools/check_package.py --archive "$archive"
 python3 tools/demo.py https --archive "$archive"
 python3 tools/demo.py pcap --raw --archive "$archive"

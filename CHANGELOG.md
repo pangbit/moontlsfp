@@ -3,6 +3,16 @@
 All notable changes to `pangbit/moontlsfp` are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-30
+
+### Fixed
+
+- Declared `ClientHelloStream` as an abstract struct (`struct ClientHelloStream`
+  without redundant field `priv` modifiers) to clear MoonBit `1.0.0-rc3`
+  warning `0102` (`pub_struct_all_private`) under `--deny-warn`.
+- Regenerated `pkg.generated.mbti` and updated the pinned CI and documentation
+  toolchain to MoonBit `1.0.0-rc3+59b6157b9`.
+
 ## [0.2.0] - 2026-12-27
 
 ### Breaking
