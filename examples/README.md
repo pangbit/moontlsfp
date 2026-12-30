@@ -15,7 +15,7 @@ real handshake, or pick the row that matches where you get your bytes.
 
 ## Before you run
 
-Use a Git checkout, the MoonBit SDK (CI uses `1.0.0-rc2+ca74ebe6d`) and a C
+Use a Git checkout, the MoonBit SDK (CI uses `1.0.0-rc3+59b6157b9`) and a C
 compiler for native code. Moon resolves each module's dependencies from its
 cache or Mooncakes. On a fresh installation, run `moon update` to populate
 the package index. HTTPS needs OpenSSL with `req -addext` support. Its

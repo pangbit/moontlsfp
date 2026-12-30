@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "pangbit/moontlsfp"
 
 import {
@@ -22,9 +22,7 @@ pub suberror FingerprintError {
 }
 
 // Types and methods
-pub struct ClientHelloStream {
-  // private fields
-}
+type ClientHelloStream
 pub fn ClientHelloStream::finish(Self) -> Observation
 pub fn ClientHelloStream::hello(Self) -> @msg.Hello?
 pub fn ClientHelloStream::new(max_body_size? : Int32) -> Self

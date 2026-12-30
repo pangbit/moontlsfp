@@ -147,7 +147,7 @@ example copy excludes its build output, dependency cache and local
    server's `tls.fingerprint` scope extension after removing forged headers.
 
 The [CI workflow](https://github.com/pangbit/moontlsfp/blob/main/.github/workflows/ci.yml)
-targets Ubuntu 24.04 and macOS 15 with MoonBit `1.0.0-rc2+ca74ebe6d`.
+targets Ubuntu 24.04 and macOS 15 with MoonBit `1.0.0-rc3+59b6157b9`.
 Both jobs check formatting in the root and all five example modules.
 On all three backends they check the library, build in release
 mode and test in debug and release modes with `--deny-warn`. JS tests use

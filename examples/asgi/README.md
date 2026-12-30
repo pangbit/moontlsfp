@@ -9,7 +9,7 @@ other requests on the same TLS connection still succeed.
 
 ## Run and test
 
-Run from the repository root with MoonBit `1.0.0-rc2+ca74ebe6d`, a C
+Run from the repository root with MoonBit `1.0.0-rc3+59b6157b9`, a C
 compiler and access to the dependencies listed in [moon.mod](moon.mod).
 The first command uses the bundled policy. The last shows how to pass
 a policy file explicitly. Paths are relative to the example directory.

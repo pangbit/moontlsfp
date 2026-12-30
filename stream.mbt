@@ -36,17 +36,17 @@ pub(all) enum StreamFailure {
 /// By default the declared body may contain at most 256 KiB (262,144 bytes).
 /// The four-byte handshake header and TLS record headers do not count toward
 /// this limit.
-pub struct ClientHelloStream {
-  priv mut header_bytes : UInt32
-  priv mut header_len : Int32
-  priv mut hello_header : UInt32
-  priv mut hello_header_len : Int32
-  priv mut hello : Buffer?
-  priv mut record_remaining : Int32
-  priv mut hello_body_size : Int32
-  priv mut state : Observation
-  priv max_body_size : Int32
-  priv mut parsed : @msg.Hello?
+struct ClientHelloStream {
+  mut header_bytes : UInt32
+  mut header_len : Int32
+  mut hello_header : UInt32
+  mut hello_header_len : Int32
+  mut hello : Buffer?
+  mut record_remaining : Int32
+  mut hello_body_size : Int32
+  mut state : Observation
+  max_body_size : Int32
+  mut parsed : @msg.Hello?
 }
 
 ///|

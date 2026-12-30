@@ -171,7 +171,7 @@ for a walkthrough of all five programs. Run the commands from the root of a
 standalone native module whose `moon.work` links to the library two levels
 up. The Mooncakes ZIP excludes `examples/` and `tools/`.
 
-Use MoonBit `1.0.0-rc2+ca74ebe6d`, a C compiler and dependencies from the
+Use MoonBit `1.0.0-rc3+59b6157b9`, a C compiler and dependencies from the
 local cache or Mooncakes. The [launcher](https://github.com/pangbit/moontlsfp/blob/main/tools/demo.py)
 for HTTPS and PCAP needs Python 3.9+. HTTPS also requires curl and OpenSSL
 with `req -addext` support.

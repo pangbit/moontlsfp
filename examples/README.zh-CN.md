@@ -15,7 +15,7 @@
 
 ## 运行前准备
 
-请使用 Git 仓库源码、MoonBit SDK（CI 使用 `1.0.0-rc2+ca74ebe6d`）和 C 编译器。
+请使用 Git 仓库源码、MoonBit SDK（CI 使用 `1.0.0-rc3+59b6157b9`）和 C 编译器。
 Moon 会从本地缓存或 Mooncakes 获取各模块的依赖。首次安装后可运行
 `moon update` 更新包索引。HTTPS 示例要求 OpenSSL 支持 `req -addext`，
 还可以用 Go、Chrome 或 TShark 4.6.9 做[额外的客户端比对](https/README.md#compare-external-clients)。

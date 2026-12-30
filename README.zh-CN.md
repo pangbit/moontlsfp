@@ -160,7 +160,7 @@ pub fn ja4_from_body(body : BytesView) -> String? raise @fp.FingerprintError {
 native 模块，通过自己的 `moon.work` 引用上两级目录的库。Mooncakes ZIP
 不包含 `examples/` 和 `tools/`。
 
-需要 MoonBit `1.0.0-rc2+ca74ebe6d`、C 编译器，以及本地缓存或 Mooncakes
+需要 MoonBit `1.0.0-rc3+59b6157b9`、C 编译器，以及本地缓存或 Mooncakes
 中的依赖。HTTPS 和 PCAP 的[启动脚本](https://github.com/pangbit/moontlsfp/blob/main/tools/demo.py)
 需要 Python 3.9 或更高版本。HTTPS 还需要 curl 和支持 `req -addext` 的 OpenSSL。
 

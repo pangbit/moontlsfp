@@ -15,7 +15,7 @@ jobs:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     env:
-      MOONBIT_TOOLCHAIN: 1.0.0-rc2+ca74ebe6d
+      MOONBIT_TOOLCHAIN: 1.0.0-rc3+59b6157b9
     steps:
       - uses: actions/checkout@v5
         with:
